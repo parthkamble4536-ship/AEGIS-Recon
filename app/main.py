@@ -23,7 +23,9 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response as StarletteResponse
 
+from app import __version__
 from app.config import get_settings
+from app.core.auth import is_loopback_host
 from app.core.errors import (
     AegisError,
     AllowlistError,
@@ -44,7 +46,24 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     settings = get_settings()
     setup_logging(settings.log_level)
     init_db(settings.database_path)
-    logger.info("app_started", host=settings.api_host, port=settings.api_port)
+    if not settings.api_key and not is_loopback_host(settings.api_host):
+        logger.warning(
+            "insecure_unauthenticated_exposure",
+            host=settings.api_host,
+            port=settings.api_port,
+            detail=(
+                "Server is bound to a non-loopback address without API_KEY configured. "
+                "Set API_KEY (and API_KEY_REQUIRED=true) before exposing beyond localhost."
+            ),
+        )
+    logger.info(
+        "app_started",
+        version=__version__,
+        host=settings.api_host,
+        port=settings.api_port,
+        auth_enabled=bool(settings.api_key),
+        auth_required=settings.api_key_required,
+    )
     yield
     close_db()
     logger.info("app_stopped")
@@ -52,12 +71,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
-    get_settings()
+    settings = get_settings()
 
     app = FastAPI(
         title="AEGIS-Recon",
         description="Evidence-based reconnaissance and vulnerability intelligence API",
-        version="1.0.0",
+        version=__version__,
         lifespan=lifespan,
         docs_url="/api/docs",
         redoc_url="/api/redoc",
@@ -91,12 +110,15 @@ def create_app() -> FastAPI:
 
     app.add_middleware(SecurityHeadersMiddleware)
 
-    # CORS — local dev only
+    # CORS — explicit origins & headers only (configurable via CORS_ORIGINS)
+    allowed_origins = [
+        origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()
+    ]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://127.0.0.1:8000", "http://localhost:8000"],
+        allow_origins=allowed_origins,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["*"],
+        allow_headers=["Content-Type", "X-API-Key"],
     )
 
     # Register API routers

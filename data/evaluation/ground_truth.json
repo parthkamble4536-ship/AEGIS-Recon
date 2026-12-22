@@ -1,95 +1,240 @@
 {
-  "version": "1.0",
-  "description": "Ground truth labels for AEGIS-Recon evaluation fixtures. CVEs selected based on known vulnerabilities in the specific software versions present in each fixture.",
-  "note": "These are representative labels for testing the correlation engine. Real production evaluations require lab verification.",
+  "version": "2.0",
+  "description": "Ground truth labels for AEGIS-Recon evaluation fixtures including BOTH known-vulnerable positive pairs and patched/unrelated negative controls for Precision, Recall, F1, FPR, and ranking evaluation.",
+  "note": "Service banners derive from the 4 real XML scan fixtures plus explicit patched/decoy negative controls. CVE IDs represent published historical vulnerabilities; EPSS scores in eval_corpus.json are documented benchmark snapshot estimates unless refreshed live via FIRST.org API.",
   "fixtures": {
     "metasploitable2": {
       "fixture_path": "tests/fixtures/metasploitable2_scan.xml",
       "target_ip": "192.168.56.101",
-      "description": "Metasploitable 2 - intentionally vulnerable Linux VM",
+      "description": "Metasploitable 2 - intentionally vulnerable Linux 2.6 VM",
+      "asset_context": {
+        "environment": "PRODUCTION",
+        "criticality": "CRITICAL",
+        "exposure": "EXTERNALLY_EXPOSED"
+      },
       "known_vulnerable_services": [
         {
           "service": "vsftpd",
           "version": "2.3.4",
           "port": 21,
           "cves": ["CVE-2011-2523"],
-          "notes": "vsftpd 2.3.4 backdoor - allows unauthenticated command execution via smiley face ':)' in username"
+          "notes": "vsftpd 2.3.4 backdoor allowing unauthenticated root shell"
         },
         {
           "service": "openssh",
           "version": "4.7p1",
           "port": 22,
           "cves": ["CVE-2008-5161"],
-          "notes": "OpenSSH CBC mode plaintext recovery - information disclosure via error handling"
+          "notes": "OpenSSH CBC mode plaintext recovery"
+        },
+        {
+          "service": "apache",
+          "version": "2.2.8",
+          "port": 80,
+          "cves": ["CVE-2011-3192", "CVE-2007-6750"],
+          "notes": "Apache 2.2.8 byte-range DoS and Slowloris"
         },
         {
           "service": "samba",
           "version": "3.0.20",
           "port": 139,
           "cves": ["CVE-2007-2447"],
-          "notes": "Samba usermap script command injection - RCE via username containing shell metacharacters"
+          "notes": "Samba username map script command injection"
         },
         {
-          "service": "distcc",
-          "version": "1",
-          "port": 3632,
-          "cves": ["CVE-2004-2687"],
-          "notes": "distcc daemon allows arbitrary command execution"
+          "service": "mysql",
+          "version": "5.0.51a",
+          "port": 3306,
+          "cves": ["CVE-2008-0226"],
+          "notes": "MySQL 5.0 yaSSL buffer overflow"
+        },
+        {
+          "service": "postgresql",
+          "version": "8.3.0",
+          "port": 5432,
+          "cves": ["CVE-2009-3229"],
+          "notes": "PostgreSQL 8.3 authenticated privilege escalation"
         }
       ],
-      "known_safe_services": [],
-      "expected_min_findings": 2,
+      "known_safe_services": [
+        {
+          "service": "openssh",
+          "version": "8.9p1",
+          "port": 2222,
+          "decoy_cves": ["CVE-2008-5161", "CVE-2016-6210"],
+          "notes": "Patched modern OpenSSH; must NOT match legacy OpenSSH CVEs"
+        },
+        {
+          "service": "apache",
+          "version": "2.4.58",
+          "port": 8081,
+          "decoy_cves": ["CVE-2011-3192", "CVE-2017-7679"],
+          "notes": "Patched Apache 2.4.58; outside affected ranges"
+        }
+      ],
+      "expected_min_findings": 4,
       "expected_max_findings": 20
     },
     "metasploitable3_linux": {
       "fixture_path": "tests/fixtures/metasploitable3_linux_scan.xml",
-      "description": "Metasploitable 3 Linux - intentionally vulnerable Ubuntu VM",
+      "target_ip": "192.168.56.103",
+      "description": "Metasploitable 3 Linux - intentionally vulnerable Ubuntu 14.04 VM",
+      "asset_context": {
+        "environment": "STAGING",
+        "criticality": "HIGH",
+        "exposure": "EXTERNALLY_EXPOSED"
+      },
       "known_vulnerable_services": [
         {
           "service": "proftpd",
           "version": "1.3.5",
           "port": 21,
           "cves": ["CVE-2015-3306"],
-          "notes": "ProFTPD mod_copy command allows unauthenticated file copy"
+          "notes": "ProFTPD mod_copy unauthenticated file copy"
         },
         {
           "service": "apache",
           "version": "2.4.7",
           "port": 80,
-          "cves": ["CVE-2017-7679"],
-          "notes": "Apache httpd mod_mime buffer overread"
+          "cves": ["CVE-2017-7679", "CVE-2017-15715"],
+          "notes": "Apache httpd mod_mime buffer overread and FilesMatch bypass"
+        },
+        {
+          "service": "cups",
+          "version": "1.7",
+          "port": 631,
+          "cves": ["CVE-2015-1158"],
+          "notes": "CUPS IPP reference count overflow"
+        },
+        {
+          "service": "tomcat",
+          "version": "8.0.33",
+          "port": 8080,
+          "cves": ["CVE-2016-8745"],
+          "notes": "Apache Tomcat 8.0.33 NIO information disclosure"
+        },
+        {
+          "service": "elasticsearch",
+          "version": "1.1.1",
+          "port": 9200,
+          "cves": ["CVE-2014-3120"],
+          "notes": "Elasticsearch dynamic scripting RCE"
         }
       ],
-      "known_safe_services": [],
-      "expected_min_findings": 1,
+      "known_safe_services": [
+        {
+          "service": "tomcat",
+          "version": "8.0.33",
+          "port": 8080,
+          "decoy_cves": ["CVE-2017-12615"],
+          "notes": "Tomcat 8.0.33 is NOT affected by CVE-2017-12615 (Tomcat 7.0.0-7.0.79)"
+        },
+        {
+          "service": "proftpd",
+          "version": "1.3.8",
+          "port": 2121,
+          "decoy_cves": ["CVE-2015-3306"],
+          "notes": "Patched ProFTPD 1.3.8"
+        }
+      ],
+      "expected_min_findings": 3,
       "expected_max_findings": 15
     },
     "metasploitable3_win": {
       "fixture_path": "tests/fixtures/metasploitable3_win_scan.xml",
-      "description": "Metasploitable 3 Windows - intentionally vulnerable Windows Server VM",
+      "target_ip": "192.168.56.102",
+      "description": "Metasploitable 3 Windows - Windows Server 2016 VM",
+      "asset_context": {
+        "environment": "DEV",
+        "criticality": "MEDIUM",
+        "exposure": "INTERNAL"
+      },
       "known_vulnerable_services": [
         {
           "service": "microsoft-ds",
-          "version": "",
+          "version": "14393",
           "port": 445,
           "cves": ["CVE-2017-0144"],
           "notes": "EternalBlue - SMBv1 remote code execution (MS17-010)"
+        },
+        {
+          "service": "mysql",
+          "version": "5.7.12",
+          "port": 3306,
+          "cves": ["CVE-2016-6662"],
+          "notes": "MySQL < 5.7.15 remote root code execution"
+        },
+        {
+          "service": "glassfish",
+          "version": "4.0",
+          "port": 4848,
+          "cves": ["CVE-2014-4210"],
+          "notes": "Oracle GlassFish 4.0 SSRF"
+        },
+        {
+          "service": "jenkins",
+          "version": "1.637",
+          "port": 8484,
+          "cves": ["CVE-2015-8103", "CVE-2016-0792"],
+          "notes": "Jenkins < 1.638 XStream/Commons-Collections deserialization RCE"
+        },
+        {
+          "service": "elasticsearch",
+          "version": "1.1.1",
+          "port": 9200,
+          "cves": ["CVE-2014-3120"],
+          "notes": "Elasticsearch dynamic scripting RCE"
         }
       ],
-      "known_safe_services": [],
-      "expected_min_findings": 1,
+      "known_safe_services": [
+        {
+          "service": "iis",
+          "version": "10.0",
+          "port": 80,
+          "decoy_cves": ["CVE-2017-7269"],
+          "notes": "CVE-2017-7269 affects IIS 6.0 (Windows Server 2003 R2), NOT IIS 10.0"
+        },
+        {
+          "service": "mysql",
+          "version": "5.7.15",
+          "port": 3307,
+          "decoy_cves": ["CVE-2016-6662"],
+          "notes": "Fixed boundary version MySQL 5.7.15 (< 5.7.15 is affected)"
+        }
+      ],
+      "expected_min_findings": 3,
       "expected_max_findings": 15
     },
     "kioptrix": {
       "fixture_path": "tests/fixtures/kioptrix_scan.xml",
+      "target_ip": "192.168.56.104",
       "description": "Kioptrix Level 1 - older intentionally vulnerable Linux VM",
+      "asset_context": {
+        "environment": "LAB",
+        "criticality": "LOW",
+        "exposure": "INTERNAL"
+      },
       "known_vulnerable_services": [
+        {
+          "service": "openssh",
+          "version": "2.9p2",
+          "port": 22,
+          "cves": ["CVE-2001-0817"],
+          "notes": "OpenSSH 2.9p2 S/Key authentication issue"
+        },
         {
           "service": "apache",
           "version": "1.3.20",
           "port": 80,
           "cves": ["CVE-2002-0082"],
           "notes": "Apache mod_ssl buffer overflow (OpenFuck)"
+        },
+        {
+          "service": "openssl",
+          "version": "0.9.6b",
+          "port": 443,
+          "cves": ["CVE-2002-0656"],
+          "notes": "OpenSSL 0.9.6b SSL2 client key overflow"
         },
         {
           "service": "samba",
@@ -99,8 +244,23 @@
           "notes": "Samba trans2open buffer overflow - RCE"
         }
       ],
-      "known_safe_services": [],
-      "expected_min_findings": 1,
+      "known_safe_services": [
+        {
+          "service": "openssl",
+          "version": "1.0.2u",
+          "port": 8443,
+          "decoy_cves": ["CVE-2016-2108", "CVE-2002-0656"],
+          "notes": "Patch-letter boundary test: OpenSSL 1.0.2u > 1.0.2h (must NOT match)"
+        },
+        {
+          "service": "openssh",
+          "version": "4.7p2",
+          "port": 2200,
+          "decoy_cves": ["CVE-2008-5161"],
+          "notes": "Patch-number boundary test: hypothetical fixed p2 vs p1 exact entry"
+        }
+      ],
+      "expected_min_findings": 3,
       "expected_max_findings": 15
     }
   }

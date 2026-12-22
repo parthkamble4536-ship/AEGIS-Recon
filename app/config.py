@@ -43,12 +43,14 @@ class Settings(BaseSettings):
     # ── Nmap ─────────────────────────────────────────────
     nmap_path: str = Field(default_factory=_detect_default_nmap_path)
     nmap_timeout: int = Field(default=300, ge=10, le=3600)
+    nmap_unprivileged_fallback: bool = True
 
     # ── Database ─────────────────────────────────────────
     database_path: str = "data/aegis_recon.db"
 
-    # ── Allowlist ────────────────────────────────────────
+    # ── Allowlist & Risk Policy ──────────────────────────
     allowlist_path: str = "config/allowlist.yaml"
+    risk_policy_path: str = "configs/risk_policy.yaml"
 
     # ── NVD API ──────────────────────────────────────────
     nvd_api_key: str = ""
@@ -60,6 +62,9 @@ class Settings(BaseSettings):
         "https://www.cisa.gov/sites/default/files/feeds/known-exploited-vulnerabilities.json"
     )
     kev_cache_ttl: int = Field(default=3600, ge=60)
+
+    # ── EPSS ─────────────────────────────────────────────
+    epss_cache_ttl: int = Field(default=86400, ge=60)
 
     # ── AI / LLM ─────────────────────────────────────────
     ai_enabled: bool = False
@@ -73,11 +78,25 @@ class Settings(BaseSettings):
     # ── API Server ───────────────────────────────────────
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1024, le=65535)
+    cors_origins: str = "http://127.0.0.1:8000,http://localhost:8000"
 
-    # ── Authentication ───────────────────────────────────
-    # Leave blank to disable auth (local dev mode).
-    # Set a strong random value in production (e.g., `python -c "import secrets; print(secrets.token_hex(32))"`)
+    # ── Authentication & Rate Limiting ───────────────────
+    # Leave blank to disable auth in local dev mode (when api_key_required=False).
+    # Set a strong random value in production:
+    #   python -c "import secrets; print(secrets.token_hex(32))"
     api_key: str = ""
+    api_key_required: bool = False
+    # Comma-separated IPs/CIDRs trusted to supply X-Forwarded-For headers.
+    # Empty by default so clients cannot spoof X-Forwarded-For to bypass rate limits.
+    trusted_proxies: str = ""
+    rate_limit_enabled: bool = True
+    rate_limit_scan_per_minute: int = Field(default=10, ge=1, le=600)
+    rate_limit_write_per_minute: int = Field(default=30, ge=1, le=1200)
+    rate_limit_read_per_minute: int = Field(default=120, ge=1, le=6000)
+
+    # ── Evidence & Audit Integrity ───────────────────────
+    # Optional HMAC-SHA256 secret key for signing hash-chained evidence & audit rows.
+    evidence_hmac_key: str = ""
 
     @field_validator("nmap_path")
     @classmethod
@@ -100,6 +119,11 @@ class Settings(BaseSettings):
     def allowlist_path_resolved(self) -> Path:
         """Return the allowlist path as a resolved Path object."""
         return Path(self.allowlist_path).resolve()
+
+    @property
+    def risk_policy_path_resolved(self) -> Path:
+        """Return the risk policy path as a resolved Path object."""
+        return Path(self.risk_policy_path).resolve()
 
 
 # Singleton — import this wherever settings are needed

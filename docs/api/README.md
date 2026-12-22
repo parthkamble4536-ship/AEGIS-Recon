@@ -3,6 +3,14 @@
 Base URL: `http://127.0.0.1:8000/api`  
 Interactive docs: `http://127.0.0.1:8000/api/docs`
 
+## Authentication & Rate Limiting
+
+- **Authentication**: All endpoints **except `GET /api/health`** consistently enforce `X-API-Key` (constant-time UTF-8 `secrets.compare_digest`). Leave `API_KEY` blank for local dev (`API_KEY_REQUIRED=false`), or set both `API_KEY` and `API_KEY_REQUIRED=true` in production (fails closed with HTTP 503 if misconfigured).
+- **Rate Limits** (per client IP; `X-Forwarded-For` ignored unless direct peer is in `TRUSTED_PROXIES`; returns HTTP 429 with `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining`):
+  - Scan / enrichment (`POST /scans`, `POST /findings/{id}/enrich`): `10/min` (`RATE_LIMIT_SCAN_PER_MINUTE`)
+  - Write / mutate (`POST/PUT/DELETE /assets`, `PATCH /findings/...`, `POST /findings/{id}/evidence`): `30/min` (`RATE_LIMIT_WRITE_PER_MINUTE`)
+  - Read (`GET` endpoints): `120/min` (`RATE_LIMIT_READ_PER_MINUTE`)
+
 ---
 
 ## Scans
@@ -41,9 +49,11 @@ Returns: `{ summary, new_findings, resolved_findings, persistent_findings, chang
 | `PATCH` | `/findings/{id}/decision` | Record analyst decision |
 | `PATCH` | `/findings/{id}/remediation` | Set remediation guidance |
 | `GET` | `/findings/{id}/history` | Get status/decision audit trail |
-| `GET` | `/findings/{id}/evidence` | Get all evidence for finding |
-| `POST` | `/findings/{id}/evidence` | Add analyst evidence |
-| `GET` | `/findings/{id}/why` | "Why did AEGIS flag this?" |
+| `GET` | `/findings/{id}/evidence` | Get all hash-chained evidence for finding |
+| `POST` | `/findings/{id}/evidence` | Add analyst evidence (canonical SHA-256 + chain) |
+| `GET` | `/findings/{id}/evidence/verify` | Verify SHA-256 hash chain & HMAC signatures |
+| `GET` | `/findings/{id}/why` | "Why did AEGIS flag this?" (with chain integrity status) |
+| `GET` | `/audit/verify` | Verify global append-only `audit_log` hash chain |
 
 ### PATCH /findings/{id}/status
 ```json

@@ -1,17 +1,26 @@
 """
-CVE matcher for AEGIS-Recon.
+CVE matcher and Correlation Engine V2 for AEGIS-Recon.
 
-Matches discovered services against CVE data from the NVD,
-assigning confidence levels based on match quality.
+Matches discovered services against CVE data from NVD using a deterministic
+5-level hierarchy with strict false-positive reduction:
 
-Match strategies (in order of confidence):
-1. Exact CPE match → high confidence
-2. CPE with version range check → medium-high confidence
-3. Product + version keyword match → medium confidence
-4. Product-only match (no version) → low confidence
+1. Exact CPE match (concrete version match; skips range-bearing entries) -> HIGH
+2. CPE version-range match (patch-suffix & pre-release aware)            -> HIGH
+3. Vendor + Product + Version (word-boundary token match)                -> MEDIUM
+4. Product + Version (word-boundary token match)                         -> MEDIUM
+5. Product Only (word-boundary token match; hypothesis only)             -> LOW
 
-A match is NEVER a confirmed vulnerability. Every match carries
-an explicit confidence level and evidence type.
+Key accuracy & safety invariants:
+- Mismatched concrete CPE versions NEVER produce a match (fixes legacy FP bug).
+- When a CVE has vulnerable CPE entries for the service's vendor+product and
+  ALL of them explicitly exclude the service's version, the CVE is suppressed
+  instead of falling through to noisy keyword/text levels.
+- Every vulnerability is evaluated independently at its highest matching level
+  so one Level-1 hit never masks a distinct Level-2 hit.
+- Distro packaging suffixes (e.g., `-3ubuntu5`, `Debian 8ubuntu1`) are stripped
+  for upstream comparison while flagging possible backported patches.
+- Every correlation result carries verification_required=True: a version match
+  is NEVER a confirmed vulnerability.
 """
 
 from __future__ import annotations
@@ -20,6 +29,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 
 from app.core.errors import IntelUnavailableError
 from app.core.logging import get_logger
@@ -34,6 +44,39 @@ from app.intel.nvd import (
 )
 
 logger = get_logger(__name__)
+
+# Matches distro packaging suffixes attached to upstream version strings
+_DISTRO_SUFFIX_RE = re.compile(
+    r"(?:-\d*(?:ubuntu|debian|el|fc|centos|rhel|deb|bpo|lts|suse|alpine).*|"
+    r"\s+(?:ubuntu|debian|red\s*hat|centos|fedora|alpine).*)$",
+    re.IGNORECASE,
+)
+
+# Pre-release identifiers ordered below stable releases
+_PRERELEASE_ORDER = {
+    "dev": -4,
+    "alpha": -3,
+    "a": -3,
+    "beta": -2,
+    "b": -2,
+    "rc": -1,
+    "pre": -1,
+}
+
+# Known CPE vendor alias normalization (Nmap vs NVD 2.0 dictionary)
+_CPE_VENDOR_ALIASES: dict[tuple[str, str], tuple[str, str]] = {
+    ("vsftpd", "vsftpd"): ("vsftpd_project", "vsftpd"),
+}
+
+_VERSION_TOKEN_RE = re.compile(
+    r"(?P<nums>\d+(?:\.\d+)*)"
+    r"(?:(?P<patch_kind>p)(?P<patch_num>\d+)|"
+    r"[-._]?(?P<pre>dev|alpha|beta|rc|pre)[-_.]?(?P<pre_num>\d*)|"
+    r"(?P<letter>[a-z]))?",
+    re.IGNORECASE,
+)
+
+_MIN_PRODUCT_ONLY_LEN = 3
 
 
 @dataclass
@@ -53,10 +96,16 @@ class CVEMatch:
     source: str = "NVD"
     source_url: str = ""
     references: list[str] = field(default_factory=list)
+    has_exploit_ref: bool = False
     is_kev: bool = False
     kev_due_date: str = ""
     kev_detail: str = ""
     intel_timestamp: str = ""
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Public API — live service matching (with NVD cache + KEV enrichment)
+# ─────────────────────────────────────────────────────────────────────────────
 
 
 def match_service_cves(
@@ -72,22 +121,10 @@ def match_service_cves(
     """
     Find CVEs matching a discovered service.
 
-    Tries CPE-based matching first (higher confidence), then
-    falls back to keyword search.
-
-    Args:
-        product: Service product name (e.g., "Apache httpd").
-        version: Service version (e.g., "2.2.8").
-        cpe_list: CPE URIs from Nmap (e.g., ["cpe:/a:apache:http_server:2.2.8"]).
-        api_key: Optional NVD API key.
-        rate_limit: NVD rate limit.
-        nvd_cache_ttl: Cache TTL in seconds.
-        kev_catalog: Optional loaded KEV catalog for enrichment.
-
-    Returns:
-        List of CVEMatch objects, sorted by CVSS score (highest first).
+    Tries CPE-based matching first (including known NVD vendor aliases), then
+    falls back to keyword search with strict version/token filtering.
     """
-    matches: dict[str, CVEMatch] = {}  # Deduplicate by CVE ID
+    matches: dict[str, CVEMatch] = {}
 
     # Strategy 1: CPE-based search (highest confidence)
     for cpe in cpe_list:
@@ -134,15 +171,13 @@ def match_service_cves(
                     f"Ransomware use: {kev_entry.known_ransomware_use}. "
                     f"Action: {kev_entry.required_action[:200]}"
                 )
-                # KEV listing upgrades evidence type
                 if match.evidence_type == "hypothesis":
                     match.evidence_type = "external_intelligence"
                     match.evidence_detail += " Confirmed actively exploited (CISA KEV)."
 
-    # Sort by CVSS score descending
     result = sorted(
         matches.values(),
-        key=lambda m: m.cvss_score or 0,
+        key=lambda m: (1 if m.is_kev else 0, m.cvss_score or 0.0),
         reverse=True,
     )
 
@@ -166,22 +201,19 @@ def _search_by_cpe(
     rate_limit: int,
     cache_ttl: int,
 ) -> list[CVEMatch]:
-    """Search NVD by CPE with caching."""
+    """Search NVD by CPE (with alias check and caching) and filter out false positives."""
     cache_key = f"nvd:cpe:{cpe}"
 
-    # Check cache
     cached = cache_get(cache_key)
     if cached is not None:
         vulns = _deserialize_vulns(cached)
         intel_ts = get_cache_timestamp(cache_key) or ""
     else:
-        # Try live API
         try:
             vulns = search_cves_by_cpe(cpe, api_key=api_key, rate_limit=rate_limit)
             cache_set(cache_key, "nvd", _serialize_vulns(vulns), cache_ttl)
             intel_ts = datetime.now(UTC).isoformat()
         except IntelUnavailableError:
-            # Try stale cache as fallback
             stale_data, stale_ts = cache_get_stale(cache_key)
             if stale_data:
                 logger.warning("nvd_using_stale_cache", cpe=cpe)
@@ -191,16 +223,21 @@ def _search_by_cpe(
                 logger.warning("nvd_unavailable_no_cache", cpe=cpe)
                 return []
 
-    # Convert to matches with confidence assessment
-    matches = []
+    matches: list[CVEMatch] = []
     for vuln in vulns:
-        confidence, method, detail = _assess_cpe_confidence(cpe, version, vuln)
+        assessment = _assess_cpe_confidence(cpe, version, vuln)
+        if assessment is None:
+            # Explicitly excluded by NVD vulnerable version/range criteria
+            continue
+        confidence, method, detail = assessment
         matches.append(
             CVEMatch(
                 cve_id=vuln.cve_id,
                 title=vuln.description[:200] if vuln.description else vuln.cve_id,
                 description=vuln.description,
-                cvss_score=vuln.cvss_v3_score or vuln.cvss_v2_score,
+                cvss_score=vuln.cvss_v3_score
+                if vuln.cvss_v3_score is not None
+                else vuln.cvss_v2_score,
                 cvss_vector=vuln.cvss_v3_vector,
                 severity=vuln.severity,
                 confidence=confidence,
@@ -210,6 +247,7 @@ def _search_by_cpe(
                 source="NVD",
                 source_url=vuln.source_url,
                 references=vuln.references,
+                has_exploit_ref=vuln.has_exploit_ref,
                 intel_timestamp=intel_ts,
             )
         )
@@ -225,7 +263,7 @@ def _search_by_keyword(
     rate_limit: int,
     cache_ttl: int,
 ) -> list[CVEMatch]:
-    """Search NVD by keyword with caching."""
+    """Search NVD by keyword with caching and token-level filtering."""
     keyword = f"{product} {version}"
     cache_key = f"nvd:keyword:{keyword}"
 
@@ -246,23 +284,53 @@ def _search_by_keyword(
             else:
                 return []
 
-    matches = []
+    matches: list[CVEMatch] = []
+    upstream_version, has_distro = _strip_distro_suffix(version)
+    distro_note = (
+        " Note: distro package suffix detected; verify backported patches." if has_distro else ""
+    )
+
     for vuln in vulns:
+        # Filter out keyword results that contradict structured CPE ranges
+        if _explicitly_excluded_by_cpe(
+            product=product,
+            vendor="",
+            service_cpe="",
+            version=version,
+            vuln=vuln,
+        ):
+            continue
+        # Require product & version token presence in description or CPE criteria
+        if not _text_contains_product_version(vuln.description, product, upstream_version):
+            cpe_hit = any(
+                _token_in_text(m.get("criteria", ""), product)
+                and _version_in_text(m.get("criteria", ""), upstream_version)
+                for m in vuln.cpe_matches
+                if m.get("vulnerable", False)
+            )
+            if not cpe_hit:
+                continue
+
         matches.append(
             CVEMatch(
                 cve_id=vuln.cve_id,
                 title=vuln.description[:200] if vuln.description else vuln.cve_id,
                 description=vuln.description,
-                cvss_score=vuln.cvss_v3_score or vuln.cvss_v2_score,
+                cvss_score=vuln.cvss_v3_score
+                if vuln.cvss_v3_score is not None
+                else vuln.cvss_v2_score,
                 cvss_vector=vuln.cvss_v3_vector,
                 severity=vuln.severity,
                 confidence="medium",
                 evidence_type="hypothesis",
-                evidence_detail=f"Keyword match for '{keyword}'. Version not verified against CPE ranges.",
+                evidence_detail=(
+                    f"Keyword match for '{keyword}'. Version not confirmed against CPE ranges.{distro_note}"
+                ),
                 match_method="keyword",
                 source="NVD",
                 source_url=vuln.source_url,
                 references=vuln.references,
+                has_exploit_ref=vuln.has_exploit_ref,
                 intel_timestamp=intel_ts,
             )
         )
@@ -270,74 +338,261 @@ def _search_by_keyword(
     return matches
 
 
-def _assess_cpe_confidence(cpe: str, version: str, vuln: NVDVulnerability) -> tuple[str, str, str]:
+def _assess_cpe_confidence(
+    cpe: str, version: str, vuln: NVDVulnerability
+) -> tuple[str, str, str] | None:
     """
-    Assess how confident we are that a CPE match means the service is vulnerable.
+    Assess confidence that a CPE-returned CVE actually affects the given service version.
 
     Returns:
-        (confidence, match_method, evidence_detail)
+        (confidence, match_method, evidence_detail) or None if explicitly excluded.
     """
-    # Check if the exact CPE is in the vulnerability's affected configurations
+    upstream_ver, has_distro = _strip_distro_suffix(version or _parse_cpe_parts(cpe)["version"])
+    distro_note = (
+        " Distro packaging suffix detected — verify backported patches." if has_distro else ""
+    )
+
+    saw_matching_vp_criteria = False
+    saw_decidable_constraint = False
+
     for match in vuln.cpe_matches:
         criteria = match.get("criteria", "")
-        vulnerable = match.get("vulnerable", False)
-
-        if not vulnerable:
+        if not match.get("vulnerable", False):
             continue
 
-        # Check for version range
+        if not _cpe_vendor_product_match(cpe, criteria):
+            continue
+        saw_matching_vp_criteria = True
+
         v_start_inc = match.get("versionStartIncluding", "")
         v_start_exc = match.get("versionStartExcluding", "")
         v_end_inc = match.get("versionEndIncluding", "")
         v_end_exc = match.get("versionEndExcluding", "")
-
         has_range = any([v_start_inc, v_start_exc, v_end_inc, v_end_exc])
 
-        if has_range and version:
-            in_range = _check_version_range(version, v_start_inc, v_start_exc, v_end_inc, v_end_exc)
-            if in_range:
-                range_desc = _describe_range(v_start_inc, v_start_exc, v_end_inc, v_end_exc)
+        if has_range:
+            if upstream_ver:
+                saw_decidable_constraint = True
+                in_range = _check_version_range(
+                    upstream_ver, v_start_inc, v_start_exc, v_end_inc, v_end_exc
+                )
+                if in_range is True:
+                    range_desc = _describe_range(v_start_inc, v_start_exc, v_end_inc, v_end_exc)
+                    return (
+                        "high",
+                        "cpe_range",
+                        f"Version {upstream_ver} falls within affected range {range_desc} for {vuln.cve_id}.{distro_note}",
+                    )
+            continue
+
+        crit_parts = _parse_cpe_parts(criteria)
+        crit_ver = crit_parts["version"]
+        if crit_ver and crit_ver not in ("*", "-"):
+            saw_decidable_constraint = True
+            if _cpe_matches_criteria(cpe, criteria):
                 return (
                     "high",
-                    "cpe_range",
-                    f"Version {version} falls within affected range {range_desc} for {vuln.cve_id}.",
+                    "cpe_exact",
+                    f"Exact CPE match: {cpe} matches {vuln.cve_id} affected configuration.{distro_note}",
                 )
-            elif in_range is False:
-                continue  # Explicitly not in range
-
-        # Check for exact CPE criteria match
-        if _cpe_matches_criteria(cpe, criteria):
+        elif _cpe_matches_criteria(cpe, criteria):
+            # Wildcard version without range bounds: broad match (hypothesis only)
             return (
-                "high",
-                "cpe_exact",
-                f"Exact CPE match: {cpe} matches {vuln.cve_id} affected configuration.",
+                "medium",
+                "cpe_wildcard",
+                f"CPE {cpe} matched wildcard criteria '{criteria}' without version bounds.{distro_note}",
             )
 
-    # CPE was used in search but no exact configuration match
+    # All matching vulnerable CPE entries had explicit version/range constraints
+    # and NONE matched our version -> reject as false positive.
+    if saw_matching_vp_criteria and saw_decidable_constraint:
+        return None
+
+    # No matching vulnerable criteria found at all (e.g., non-vulnerable/AND-only noise)
+    if vuln.cpe_matches and not saw_matching_vp_criteria:
+        return None
+
     return (
         "medium",
         "cpe_search",
-        f"CPE-based search result. Service CPE {cpe} returned this CVE but exact version range not confirmed.",
+        f"CPE-based search result. Service CPE {cpe} returned this CVE; version range not confirmed.{distro_note}",
     )
 
 
-def _cpe_matches_criteria(service_cpe: str, criteria_cpe: str) -> bool:
-    """Check if a service CPE matches a vulnerability criteria CPE."""
-    # Normalize both to comparable format
-    s_parts = service_cpe.replace("cpe:/", "cpe:2.3:").split(":")
-    c_parts = criteria_cpe.split(":")
+# ─────────────────────────────────────────────────────────────────────────────
+# CPE parsing, alias normalization, and version comparison
+# ─────────────────────────────────────────────────────────────────────────────
 
-    # Compare vendor:product at minimum
-    if len(s_parts) >= 5 and len(c_parts) >= 5:
-        # parts[3] = vendor, parts[4] = product
-        if s_parts[3] == c_parts[3] and s_parts[4] == c_parts[4]:
-            # If version matches too, even better
-            if len(s_parts) >= 6 and len(c_parts) >= 6:
-                if c_parts[5] == "*" or s_parts[5] == c_parts[5]:
-                    return True
-            return True
 
+def _parse_cpe_parts(cpe: str) -> dict[str, str]:
+    """
+    Parse a CPE 2.2 URI or CPE 2.3 WFN into {type, vendor, product, version}.
+
+    Handles missing fields and malformed inputs gracefully; never raises.
+    """
+    result = {"type": "", "vendor": "", "product": "", "version": ""}
+    if not cpe:
+        return result
+
+    try:
+        cpe_norm = cpe.strip()
+        if cpe_norm.startswith("cpe:/"):
+            parts = cpe_norm[len("cpe:/") :].split(":")
+            if len(parts) >= 1:
+                result["type"] = parts[0].lower()
+            if len(parts) >= 2:
+                result["vendor"] = parts[1].lower()
+            if len(parts) >= 3:
+                result["product"] = parts[2].lower()
+            if len(parts) >= 4:
+                ver = parts[3]
+                result["version"] = "" if ver in ("*", "-") else ver
+        elif cpe_norm.startswith("cpe:2.3:"):
+            parts = cpe_norm.split(":")
+            if len(parts) >= 3:
+                result["type"] = parts[2].lower()
+            if len(parts) >= 4:
+                result["vendor"] = parts[3].lower()
+            if len(parts) >= 5:
+                result["product"] = parts[4].lower()
+            if len(parts) >= 6:
+                ver = parts[5]
+                result["version"] = "" if ver in ("*", "-") else ver
+    except Exception:
+        logger.debug("cpe_parse_failed", cpe=cpe)
+
+    return result
+
+
+def _canonical_vendor_product(vendor: str, product: str) -> tuple[str, str]:
+    """Normalize known Nmap-vs-NVD vendor/product aliases."""
+    key = (vendor.lower(), product.lower())
+    return _CPE_VENDOR_ALIASES.get(key, key)
+
+
+def _strip_distro_suffix(version: str) -> tuple[str, bool]:
+    """
+    Strip Debian/Ubuntu/RHEL distro packaging suffix from a version string.
+
+    Returns:
+        (upstream_version, had_distro_suffix)
+    """
+    if not version:
+        return "", False
+    cleaned = version.strip()
+    stripped = _DISTRO_SUFFIX_RE.sub("", cleaned).strip()
+    if stripped and stripped != cleaned:
+        return stripped, True
+    return cleaned, False
+
+
+def _cpe_vendor_product_match(svc_cpe: str, vuln_cpe: str) -> bool:
+    """Return True if two CPE strings share compatible part type, vendor, and product."""
+    s = _parse_cpe_parts(svc_cpe)
+    v = _parse_cpe_parts(vuln_cpe)
+    if not s["vendor"] or not v["vendor"] or not s["product"] or not v["product"]:
+        return False
+    # Prevent app CPE from matching OS/hardware CPE (unless type missing)
+    if s["type"] and v["type"] and s["type"] != v["type"]:
+        return False
+    sv, sp = _canonical_vendor_product(s["vendor"], s["product"])
+    vv, vp = _canonical_vendor_product(v["vendor"], v["product"])
+    return sv == vv and sp == vp
+
+
+def _versions_equal(svc_version: str, crit_version: str) -> bool:
+    """Compare two concrete versions, honoring distro suffix stripping and letter patches."""
+    if not svc_version or not crit_version:
+        return False
+    s_clean, _ = _strip_distro_suffix(svc_version)
+    c_clean, _ = _strip_distro_suffix(crit_version)
+    if s_clean.lower() == c_clean.lower():
+        return True
+    s_key = _parse_version_key(s_clean)
+    c_key = _parse_version_key(c_clean)
+    if s_key is not None and c_key is not None:
+        return s_key == c_key
     return False
+
+
+def _cpe_matches_criteria(service_cpe: str, criteria_cpe: str) -> bool:
+    """
+    Check if a service CPE matches a vulnerability criteria CPE.
+
+    Strictly checks part type, vendor, product, AND version. If criteria_cpe
+    specifies a concrete version, mismatched versions return False.
+    """
+    if not _cpe_vendor_product_match(service_cpe, criteria_cpe):
+        return False
+    s = _parse_cpe_parts(service_cpe)
+    c = _parse_cpe_parts(criteria_cpe)
+    if not c["version"]:
+        # Criteria applies to all versions (wildcard)
+        return True
+    return _versions_equal(s["version"], c["version"])
+
+
+def _cpe_exact_match(svc_cpe: str, vuln_cpe: str) -> bool:
+    """Return True if two CPE strings match exactly (type, vendor, product, version)."""
+    return _cpe_matches_criteria(svc_cpe, vuln_cpe)
+
+
+def _parse_version_key(
+    version: str,
+) -> tuple[tuple[int, ...], int, int, int, int] | None:
+    """
+    Parse a version string into a comparable key preserving patch & pre-release ordering.
+
+    Key tuple structure:
+        (normalized_numeric_tuple, release_stage, pre_num, patch_num, letter_ord)
+
+    Examples:
+        "1.0.2k"  -> ((1, 0, 2, 0), 0, 0, 0, 11)
+        "1.0.2u"  -> ((1, 0, 2, 0), 0, 0, 0, 21)   (> 1.0.2k!)
+        "4.7p1"   -> ((4, 7, 0, 0), 0, 0, 1, 0)
+        "4.7p2"   -> ((4, 7, 0, 0), 0, 0, 2, 0)    (> 4.7p1!)
+        "2.4.0rc1"-> ((2, 4, 0, 0), -1, 1, 0, 0)
+        "2.4.0"   -> ((2, 4, 0, 0), 0, 0, 0, 0)    (> 2.4.0rc1!)
+        "7.2"     == "7.2.0"
+    """
+    if not version:
+        return None
+    cleaned, _ = _strip_distro_suffix(version)
+    m = _VERSION_TOKEN_RE.match(cleaned.strip())
+    if not m:
+        return None
+
+    nums = [int(p) for p in m.group("nums").split(".")[:4]]
+    while len(nums) < 4:
+        nums.append(0)
+
+    stage = 0
+    pre_num = 0
+    patch_num = 0
+    letter_ord = 0
+
+    if m.group("pre"):
+        stage = _PRERELEASE_ORDER.get(m.group("pre").lower(), -1)
+        pre_num = int(m.group("pre_num")) if m.group("pre_num") else 0
+    elif m.group("patch_num"):
+        patch_num = int(m.group("patch_num"))
+    elif m.group("letter"):
+        letter_ord = ord(m.group("letter").lower()) - ord("a") + 1
+
+    return (tuple(nums), stage, pre_num, patch_num, letter_ord)
+
+
+def _parse_version_tuple(version: str) -> tuple[int, ...] | None:
+    """Backward-compatible helper returning raw numeric version parts (up to 4)."""
+    if not version:
+        return None
+    parts = re.findall(r"\d+", version)
+    if not parts:
+        return None
+    try:
+        return tuple(int(p) for p in parts[:4])
+    except ValueError:
+        return None
 
 
 def _check_version_range(
@@ -350,48 +605,40 @@ def _check_version_range(
     """
     Check if a version falls within a specified range.
 
-    Returns True if in range, False if not, None if unable to determine.
+    Returns True if in range, False if outside, None if unable to compare.
     """
     try:
-        v = _parse_version_tuple(version)
+        v = _parse_version_key(version)
         if v is None:
             return None
 
-        # Check lower bound
         if start_inc:
-            lower = _parse_version_tuple(start_inc)
-            if lower and v < lower:
+            lower = _parse_version_key(start_inc)
+            if lower is None:
+                return None
+            if v < lower:
                 return False
         if start_exc:
-            lower = _parse_version_tuple(start_exc)
-            if lower and v <= lower:
+            lower = _parse_version_key(start_exc)
+            if lower is None:
+                return None
+            if v <= lower:
                 return False
-
-        # Check upper bound
         if end_inc:
-            upper = _parse_version_tuple(end_inc)
-            if upper and v > upper:
+            upper = _parse_version_key(end_inc)
+            if upper is None:
+                return None
+            if v > upper:
                 return False
         if end_exc:
-            upper = _parse_version_tuple(end_exc)
-            if upper and v >= upper:
+            upper = _parse_version_key(end_exc)
+            if upper is None:
+                return None
+            if v >= upper:
                 return False
 
         return True
-
     except Exception:
-        return None
-
-
-def _parse_version_tuple(version: str) -> tuple[int, ...] | None:
-    """Parse a version string into a comparable tuple of integers."""
-    # Extract numeric parts
-    parts = re.findall(r"\d+", version)
-    if not parts:
-        return None
-    try:
-        return tuple(int(p) for p in parts[:4])
-    except ValueError:
         return None
 
 
@@ -411,11 +658,165 @@ def _describe_range(start_inc: str, start_exc: str, end_inc: str, end_exc: str) 
 
 def _confidence_rank(confidence: str) -> int:
     """Numeric rank for confidence comparison."""
-    return {"high": 3, "medium": 2, "low": 1}.get(confidence, 0)
+    return {"high": 3, "medium": 2, "low": 1}.get(confidence.lower(), 0)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Correlation Engine V2 — deterministic 5-level matching hierarchy
+# Word-boundary token matching helpers
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _build_token_pattern(token: str) -> re.Pattern[str]:
+    """
+    Build a word-boundary regex for product/vendor tokens.
+
+    Treats `_`, `-`, and whitespace interchangeably while preventing substring
+    collisions (e.g., `ssh` will NOT match `openssh`).
+    """
+    parts = [re.escape(p) for p in re.split(r"[\s_\-]+", token.strip()) if p]
+    if not parts:
+        return re.compile(r"(?!x)x")
+    body = r"[\s_\-]*".join(parts)
+    return re.compile(rf"(?<![a-z0-9]){body}(?![a-z0-9])", re.IGNORECASE)
+
+
+def _token_in_text(text: str, token: str) -> bool:
+    if not text or not token or not token.strip():
+        return False
+    return bool(_build_token_pattern(token).search(text))
+
+
+def _version_in_text(text: str, version: str) -> bool:
+    """Check if an exact version token appears in text (prevents `1.2` matching `1.20`)."""
+    if not text or not version:
+        return False
+    clean, _ = _strip_distro_suffix(version)
+    pattern = re.compile(rf"(?<![0-9a-zA-Z.]){re.escape(clean)}(?![0-9a-zA-Z.])", re.IGNORECASE)
+    return bool(pattern.search(text))
+
+
+def _text_contains_product_version(text: str, product: str, version: str) -> bool:
+    """Check if text contains both the product token and exact version token."""
+    return _token_in_text(text, product) and _version_in_text(text, version)
+
+
+def _explicitly_excluded_by_cpe(
+    *,
+    product: str,
+    vendor: str,
+    service_cpe: str,
+    version: str,
+    vuln: NVDVulnerability,
+) -> bool:
+    """
+    Return True if vuln defines vulnerable CPE version/range constraints for this
+    service's vendor/product and ALL of them explicitly exclude `version`.
+    """
+    if not version or not vuln.cpe_matches:
+        return False
+    upstream_ver, _ = _strip_distro_suffix(version)
+    if not upstream_ver:
+        return False
+
+    saw_vp_match = False
+    saw_decidable = False
+
+    for cpe_match in vuln.cpe_matches:
+        if not cpe_match.get("vulnerable", True):
+            continue
+        criteria = cpe_match.get("criteria", "")
+        parts = _parse_cpe_parts(criteria)
+
+        if service_cpe:
+            vp_hit = _cpe_vendor_product_match(service_cpe, criteria)
+        else:
+            _, norm_p = _canonical_vendor_product(vendor, product)
+            _, crit_p = _canonical_vendor_product(parts["vendor"], parts["product"])
+            vp_hit = bool(norm_p and crit_p and norm_p == crit_p)
+
+        if not vp_hit:
+            continue
+        saw_vp_match = True
+
+        v_start_inc = cpe_match.get("versionStartIncluding", "")
+        v_start_exc = cpe_match.get("versionStartExcluding", "")
+        v_end_inc = cpe_match.get("versionEndIncluding", "")
+        v_end_exc = cpe_match.get("versionEndExcluding", "")
+        has_range = any([v_start_inc, v_start_exc, v_end_inc, v_end_exc])
+
+        if has_range:
+            saw_decidable = True
+            if (
+                _check_version_range(upstream_ver, v_start_inc, v_start_exc, v_end_inc, v_end_exc)
+                is True
+            ):
+                return False
+        elif parts["version"]:
+            saw_decidable = True
+            if _versions_equal(upstream_ver, parts["version"]):
+                return False
+        else:
+            # Unbounded wildcard applies to all versions
+            return False
+
+    return saw_vp_match and saw_decidable
+
+
+def _has_conflicting_cpe_metadata(
+    *,
+    service_cpe: str,
+    vuln: NVDVulnerability,
+) -> bool:
+    """
+    Return True when a vulnerability carries structured CPE metadata referencing
+    the service's vendor/product ONLY as non-vulnerable (`vulnerable=False`) or
+    under a different CPE part type (e.g., OS `o` vs application `a`).
+    """
+    if not service_cpe or not vuln.cpe_matches:
+        return False
+    svc_parts = _parse_cpe_parts(service_cpe)
+    if not svc_parts["vendor"] or not svc_parts["product"]:
+        return False
+    sv, sp = _canonical_vendor_product(svc_parts["vendor"], svc_parts["product"])
+
+    saw_vulnerable_compatible = False
+    saw_nonvuln_or_type_mismatch = False
+
+    for cpe_match in vuln.cpe_matches:
+        criteria = cpe_match.get("criteria", "")
+        c_parts = _parse_cpe_parts(criteria)
+        if not c_parts["vendor"] or not c_parts["product"]:
+            continue
+        cv, cp = _canonical_vendor_product(c_parts["vendor"], c_parts["product"])
+        if sv != cv or sp != cp:
+            continue
+        type_matches = not (
+            svc_parts["type"] and c_parts["type"] and svc_parts["type"] != c_parts["type"]
+        )
+        if cpe_match.get("vulnerable", True) and type_matches:
+            saw_vulnerable_compatible = True
+        else:
+            saw_nonvuln_or_type_mismatch = True
+
+    return saw_nonvuln_or_type_mismatch and not saw_vulnerable_compatible
+
+
+def _description_has_contradicting_version(description: str, upstream_ver: str) -> bool:
+    """
+    Return True if description cites concrete dotted version numbers (e.g., 8.0.33)
+    none of which match `upstream_ver` (prevents Level-5 product_only FPs when the
+    service version IS known).
+    """
+    if not description or not upstream_ver:
+        return False
+    cited = re.findall(r"\b\d+\.\d+(?:\.\d+)*(?:[a-z]\d*|\w)?\b", description)
+    if not cited:
+        return False
+    return not any(_versions_equal(upstream_ver, v) for v in cited)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Correlation Engine V2 — per-CVE deterministic 5-level hierarchy
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -426,399 +827,231 @@ def correlate_service(
     """
     Correlate a NormalizedService against a list of NVDVulnerability records.
 
-    Implements a deterministic 5-level matching hierarchy in order of
-    decreasing confidence. The first level that produces any results is
-    used; lower levels are only tried if higher levels produce nothing.
-
-    Levels:
-    1. CPE Exact        — service CPE matches exactly in vuln CPE list → HIGH
-    2. CPE Version Range — CPE vendor+product matches AND version in range → HIGH
-    3. Vendor+Product+Version — all three fields match → MEDIUM
-    4. Product+Version  — product and version match → MEDIUM
-    5. Product Only     — product name match only → LOW
-
-    Args:
-        service: Normalized service from Nmap scan output.
-        nvd_vulns: Pre-fetched NVD vulnerability records to match against.
-
-    Returns:
-        List of MatchResult objects. Never raises — all errors produce empty
-        results or lower-confidence matches. Every result has
-        verification_required=True.
+    Evaluates EACH vulnerability independently across the 5-level hierarchy,
+    selecting the highest-confidence matching level per CVE (so one Level-1 hit
+    never hides a separate Level-2 CVE). Suppresses CVEs whose structured CPE
+    configurations explicitly exclude the detected service version.
     """
     if not nvd_vulns:
         return []
 
     results: list[MatchResult] = []
-
-    # Level 1: CPE Exact
-    if service.cpe:
-        results = _correlate_cpe_exact(service, nvd_vulns)
-        if results:
-            logger.debug(
-                "correlation_level_hit",
-                level="cpe_exact",
-                cve_count=len(results),
-                product=service.product,
-            )
-            return results
-
-    # Level 2: CPE Version Range
-    if service.cpe and service.version:
-        results = _correlate_cpe_version_range(service, nvd_vulns)
-        if results:
-            logger.debug(
-                "correlation_level_hit",
-                level="cpe_version_range",
-                cve_count=len(results),
-                product=service.product,
-            )
-            return results
-
-    # Level 3: Vendor + Product + Version
-    if service.vendor and service.product and service.version:
-        results = _correlate_vendor_product_version(service, nvd_vulns)
-        if results:
-            logger.debug(
-                "correlation_level_hit",
-                level="vendor_product_version",
-                cve_count=len(results),
-                product=service.product,
-            )
-            return results
-
-    # Level 4: Product + Version
-    if service.product and service.version:
-        results = _correlate_product_version(service, nvd_vulns)
-        if results:
-            logger.debug(
-                "correlation_level_hit",
-                level="product_version",
-                cve_count=len(results),
-                product=service.product,
-            )
-            return results
-
-    # Level 5: Product Only
-    if service.product:
-        results = _correlate_product_only(service, nvd_vulns)
-        if results:
-            logger.debug(
-                "correlation_level_hit",
-                level="product_only",
-                cve_count=len(results),
-                product=service.product,
-            )
-            return results
-
-    return []
-
-
-def _parse_cpe_parts(cpe: str) -> dict[str, str]:
-    """
-    Parse a CPE URI or WFN into a dict with keys: type, vendor, product, version.
-
-    Handles both CPE 2.2 URI (cpe:/a:vendor:product:version) and
-    CPE 2.3 WFN (cpe:2.3:a:vendor:product:version:...) formats.
-    Returns empty strings for missing parts; never raises.
-    """
-    result: dict[str, str] = {
-        "type": "",
-        "vendor": "",
-        "product": "",
-        "version": "",
-    }
-    if not cpe:
-        return result
-
-    try:
-        # Normalise CPE 2.2 URI to colon-split form
-        cpe_norm = cpe.strip()
-        if cpe_norm.startswith("cpe:/"):
-            # cpe:/a:vendor:product:version  → split on ':'
-            cpe_norm = cpe_norm[len("cpe:/") :]  # strip 'cpe:/'
-            parts = cpe_norm.split(":")
-            # parts[0] = type (a/o/h), parts[1] = vendor, parts[2] = product, parts[3] = version
-            if len(parts) >= 1:
-                result["type"] = parts[0]
-            if len(parts) >= 2:
-                result["vendor"] = parts[1]
-            if len(parts) >= 3:
-                result["product"] = parts[2]
-            if len(parts) >= 4:
-                result["version"] = parts[3]
-        elif cpe_norm.startswith("cpe:2.3:"):
-            # cpe:2.3:a:vendor:product:version:*:*:...
-            parts = cpe_norm.split(":")
-            # parts: [0]=cpe [1]=2.3 [2]=a [3]=vendor [4]=product [5]=version ...
-            if len(parts) >= 3:
-                result["type"] = parts[2]
-            if len(parts) >= 4:
-                result["vendor"] = parts[3]
-            if len(parts) >= 5:
-                result["product"] = parts[4]
-            if len(parts) >= 6:
-                result["version"] = parts[5] if parts[5] != "*" else ""
-    except Exception:
-        logger.debug("cpe_parse_failed", cpe=cpe)  # Malformed CPE - return what we have
-
-    return result
-
-
-def _cpe_vendor_product_match(svc_cpe: str, vuln_cpe: str) -> bool:
-    """Return True if two CPE strings share the same vendor and product."""
-    s = _parse_cpe_parts(svc_cpe)
-    v = _parse_cpe_parts(vuln_cpe)
-    if not s["vendor"] or not v["vendor"]:
-        return False
-    if not s["product"] or not v["product"]:
-        return False
-    return (
-        s["vendor"].lower() == v["vendor"].lower() and s["product"].lower() == v["product"].lower()
+    all_service_cpes = [c for c in ([service.cpe] + service.extra_cpes) if c]
+    upstream_ver, has_distro = _strip_distro_suffix(service.version)
+    distro_note = (
+        " Distro packaging suffix detected — verify backported patches." if has_distro else ""
     )
 
+    for vuln in nvd_vulns:
+        match = _correlate_single_vuln(
+            service,
+            vuln,
+            all_service_cpes=all_service_cpes,
+            upstream_ver=upstream_ver,
+            distro_note=distro_note,
+        )
+        if match is not None:
+            results.append(match)
 
-def _cpe_exact_match(svc_cpe: str, vuln_cpe: str) -> bool:
-    """Return True if two CPE strings are an exact match (including version)."""
-    s = _parse_cpe_parts(svc_cpe)
-    v = _parse_cpe_parts(vuln_cpe)
-    if not s["vendor"] or not v["vendor"]:
-        return False
-    if not s["product"] or not v["product"]:
-        return False
-    # Wildcard version in vuln CPE means all versions match
-    vendor_match = s["vendor"].lower() == v["vendor"].lower()
-    product_match = s["product"].lower() == v["product"].lower()
-    version_match = (
-        not v["version"]
-        or v["version"] == "*"
-        or v["version"] == "-"
-        or (s["version"] and s["version"].lower() == v["version"].lower())
-    )
-    return vendor_match and product_match and version_match
+    return results
 
 
-def _correlate_cpe_exact(
+def _correlate_single_vuln(
     service: NormalizedService,
-    vulns: list[NVDVulnerability],
-) -> list[MatchResult]:
-    """Level 1: exact CPE match in vuln's affected configurations."""
-    results = []
-    all_service_cpes = [service.cpe] + service.extra_cpes
-
-    for vuln in vulns:
+    vuln: NVDVulnerability,
+    *,
+    all_service_cpes: list[str],
+    upstream_ver: str,
+    distro_note: str,
+) -> MatchResult | None:
+    """Evaluate a single vulnerability against the 5-level matching hierarchy."""
+    # Level 1: CPE Exact (skip entries with versionStart*/versionEnd* range bounds)
+    if all_service_cpes:
         for cpe_match in vuln.cpe_matches:
             if not cpe_match.get("vulnerable", True):
+                continue
+            has_range = any(
+                cpe_match.get(k, "")
+                for k in (
+                    "versionStartIncluding",
+                    "versionStartExcluding",
+                    "versionEndIncluding",
+                    "versionEndExcluding",
+                )
+            )
+            if has_range:
                 continue
             criteria = cpe_match.get("criteria", "")
             for svc_cpe in all_service_cpes:
                 if _cpe_exact_match(svc_cpe, criteria):
-                    results.append(
-                        MatchResult(
-                            cve_id=vuln.cve_id,
-                            match_method=MatchMethod.CPE_EXACT,
-                            matched_vendor=_parse_cpe_parts(svc_cpe).get("vendor", ""),
-                            matched_product=_parse_cpe_parts(svc_cpe).get("product", ""),
-                            matched_version=service.version,
-                            matched_cpe=svc_cpe,
-                            confidence=MatchConfidence.HIGH,
-                            evidence=[
-                                f"Service CPE '{svc_cpe}' exactly matches affected configuration '{criteria}' in {vuln.cve_id}.",
-                            ],
-                            reason=(
-                                f"Exact CPE match: {svc_cpe} found in {vuln.cve_id} "
-                                f"affected configuration list."
-                            ),
-                            verification_required=True,
-                        )
+                    svc_parts = _parse_cpe_parts(svc_cpe)
+                    return MatchResult(
+                        cve_id=vuln.cve_id,
+                        match_method=MatchMethod.CPE_EXACT,
+                        matched_vendor=svc_parts["vendor"],
+                        matched_product=svc_parts["product"],
+                        matched_version=service.version,
+                        matched_cpe=svc_cpe,
+                        confidence=MatchConfidence.HIGH,
+                        evidence=[
+                            f"Service CPE '{svc_cpe}' matches affected configuration '{criteria}' in {vuln.cve_id}.{distro_note}",
+                        ],
+                        reason=(
+                            f"Exact CPE match: {svc_cpe} found in {vuln.cve_id} "
+                            f"affected configuration list.{distro_note}"
+                        ),
+                        verification_required=True,
                     )
-                    break
-    return results
 
-
-def _correlate_cpe_version_range(
-    service: NormalizedService,
-    vulns: list[NVDVulnerability],
-) -> list[MatchResult]:
-    """Level 2: CPE vendor+product matches AND version falls within affected range."""
-    results = []
-    all_service_cpes = [service.cpe] + service.extra_cpes
-
-    for vuln in vulns:
+    # Level 2: CPE Version Range
+    if all_service_cpes and upstream_ver:
         for cpe_match in vuln.cpe_matches:
             if not cpe_match.get("vulnerable", True):
                 continue
             criteria = cpe_match.get("criteria", "")
-
             v_start_inc = cpe_match.get("versionStartIncluding", "")
             v_start_exc = cpe_match.get("versionStartExcluding", "")
             v_end_inc = cpe_match.get("versionEndIncluding", "")
             v_end_exc = cpe_match.get("versionEndExcluding", "")
-
-            has_range = any([v_start_inc, v_start_exc, v_end_inc, v_end_exc])
-            if not has_range:
+            if not any([v_start_inc, v_start_exc, v_end_inc, v_end_exc]):
                 continue
 
             for svc_cpe in all_service_cpes:
                 if not _cpe_vendor_product_match(svc_cpe, criteria):
                     continue
-
-                in_range = _check_version_range(
-                    service.version, v_start_inc, v_start_exc, v_end_inc, v_end_exc
-                )
-                if in_range is True:
+                if (
+                    _check_version_range(
+                        upstream_ver, v_start_inc, v_start_exc, v_end_inc, v_end_exc
+                    )
+                    is True
+                ):
                     range_desc = _describe_range(v_start_inc, v_start_exc, v_end_inc, v_end_exc)
                     svc_parts = _parse_cpe_parts(svc_cpe)
-                    results.append(
-                        MatchResult(
-                            cve_id=vuln.cve_id,
-                            match_method=MatchMethod.CPE_VERSION_RANGE,
-                            matched_vendor=svc_parts.get("vendor", ""),
-                            matched_product=svc_parts.get("product", ""),
-                            matched_version=service.version,
-                            matched_cpe=svc_cpe,
-                            confidence=MatchConfidence.HIGH,
-                            evidence=[
-                                f"Service CPE vendor/product matches '{criteria}'.",
-                                f"Version {service.version} falls within affected range {range_desc}.",
-                            ],
-                            reason=(
-                                f"Matched {service.product} {service.version} against an NVD CPE "
-                                f"affected-version range ({range_desc}) for {vuln.cve_id}."
-                            ),
-                            verification_required=True,
-                        )
+                    return MatchResult(
+                        cve_id=vuln.cve_id,
+                        match_method=MatchMethod.CPE_VERSION_RANGE,
+                        matched_vendor=svc_parts["vendor"],
+                        matched_product=svc_parts["product"],
+                        matched_version=service.version,
+                        matched_cpe=svc_cpe,
+                        confidence=MatchConfidence.HIGH,
+                        evidence=[
+                            f"Service CPE vendor/product matches '{criteria}'.",
+                            f"Version {upstream_ver} falls within affected range {range_desc}.{distro_note}",
+                        ],
+                        reason=(
+                            f"Matched {service.product} {service.version} against an NVD CPE "
+                            f"affected-version range ({range_desc}) for {vuln.cve_id}.{distro_note}"
+                        ),
+                        verification_required=True,
                     )
-                    break
-    return results
 
+    # Negative filters: if structured CPE entries explicitly exclude our version,
+    # mark our product as non-vulnerable, or mismatch part type (a vs o), NEVER
+    # allow noisy description-based fallback levels to create a false positive.
+    primary_cpe = all_service_cpes[0] if all_service_cpes else ""
+    if _explicitly_excluded_by_cpe(
+        product=service.product,
+        vendor=service.vendor,
+        service_cpe=primary_cpe,
+        version=upstream_ver,
+        vuln=vuln,
+    ) or _has_conflicting_cpe_metadata(service_cpe=primary_cpe, vuln=vuln):
+        return None
 
-def _text_contains_product_version(text: str, product: str, version: str) -> bool:
-    """Check if text (e.g., CVE description) mentions both product and version."""
-    t = text.lower()
-    return product.lower() in t and version.lower() in t
+    # Level 3: Vendor + Product + Version (word-boundary match)
+    if service.vendor and service.product and upstream_ver:
+        vendor_match = _token_in_text(vuln.description, service.vendor)
+        product_match = _token_in_text(vuln.description, service.product)
+        version_match = _version_in_text(vuln.description, upstream_ver)
 
-
-def _correlate_vendor_product_version(
-    service: NormalizedService,
-    vulns: list[NVDVulnerability],
-) -> list[MatchResult]:
-    """Level 3: vendor + product + version all mentioned in vuln data."""
-    results = []
-    for vuln in vulns:
-        desc_lower = vuln.description.lower()
-        vendor_match = service.vendor.lower() in desc_lower
-        product_match = service.product.lower() in desc_lower
-        version_match = service.version.lower() in desc_lower
-
-        # Also check CPE criteria for vendor+product
-        cpe_vendor_product = False
-        for cpe_match in vuln.cpe_matches:
-            criteria = cpe_match.get("criteria", "")
-            parts = _parse_cpe_parts(criteria)
-            if (
-                parts["vendor"].lower() == service.vendor.lower()
-                and parts["product"].lower() == service.product.lower()
-            ):
-                cpe_vendor_product = True
-                break
-
-        if (vendor_match or cpe_vendor_product) and product_match and version_match:
-            results.append(
-                MatchResult(
-                    cve_id=vuln.cve_id,
-                    match_method=MatchMethod.VENDOR_PRODUCT_VERSION,
-                    matched_vendor=service.vendor,
-                    matched_product=service.product,
-                    matched_version=service.version,
-                    matched_cpe=service.cpe,
-                    confidence=MatchConfidence.MEDIUM,
-                    evidence=[
-                        f"Vendor '{service.vendor}' found in CVE data.",
-                        f"Product '{service.product}' found in CVE data.",
-                        f"Version '{service.version}' found in CVE description.",
-                    ],
-                    reason=(
-                        f"Vendor '{service.vendor}', product '{service.product}', and "
-                        f"version '{service.version}' all appear in {vuln.cve_id} data. "
-                        f"Manual verification required."
-                    ),
-                    verification_required=True,
-                )
-            )
-    return results
-
-
-def _correlate_product_version(
-    service: NormalizedService,
-    vulns: list[NVDVulnerability],
-) -> list[MatchResult]:
-    """Level 4: product + version match in vuln description or CPE."""
-    results = []
-    for vuln in vulns:
-        if _text_contains_product_version(vuln.description, service.product, service.version):
-            results.append(
-                MatchResult(
-                    cve_id=vuln.cve_id,
-                    match_method=MatchMethod.PRODUCT_VERSION,
-                    matched_vendor="",
-                    matched_product=service.product,
-                    matched_version=service.version,
-                    matched_cpe=service.cpe,
-                    confidence=MatchConfidence.MEDIUM,
-                    evidence=[
-                        f"Product '{service.product}' and version '{service.version}' "
-                        f"both appear in {vuln.cve_id} description.",
-                    ],
-                    reason=(
-                        f"Product '{service.product}' and version '{service.version}' "
-                        f"found in {vuln.cve_id} description. Vendor not confirmed. "
-                        f"Manual verification required."
-                    ),
-                    verification_required=True,
-                )
-            )
-    return results
-
-
-def _correlate_product_only(
-    service: NormalizedService,
-    vulns: list[NVDVulnerability],
-) -> list[MatchResult]:
-    """Level 5: product name match only — lowest confidence."""
-    results = []
-    for vuln in vulns:
-        desc_lower = vuln.description.lower()
-        product_lower = service.product.lower()
-
-        # Also check CPE criteria
-        in_cpe = any(
-            product_lower in cpe_match.get("criteria", "").lower() for cpe_match in vuln.cpe_matches
+        cpe_vendor_product = any(
+            cpe_match.get("vulnerable", True)
+            and _parse_cpe_parts(cpe_match.get("criteria", ""))["vendor"] == service.vendor.lower()
+            and _parse_cpe_parts(cpe_match.get("criteria", ""))["product"]
+            == service.product.lower()
+            for cpe_match in vuln.cpe_matches
         )
 
-        if product_lower in desc_lower or in_cpe:
-            results.append(
-                MatchResult(
-                    cve_id=vuln.cve_id,
-                    match_method=MatchMethod.PRODUCT_ONLY,
-                    matched_vendor="",
-                    matched_product=service.product,
-                    matched_version="",
-                    matched_cpe=service.cpe,
-                    confidence=MatchConfidence.LOW,
-                    evidence=[
-                        f"Product name '{service.product}' found in {vuln.cve_id} data.",
-                        "Version not confirmed — treat as hypothesis only.",
-                    ],
-                    reason=(
-                        f"Product name '{service.product}' appears in {vuln.cve_id} data "
-                        f"but version could not be matched. Low-confidence hypothesis. "
-                        f"Manual verification required."
-                    ),
-                    verification_required=True,
-                )
+        if (vendor_match or cpe_vendor_product) and product_match and version_match:
+            return MatchResult(
+                cve_id=vuln.cve_id,
+                match_method=MatchMethod.VENDOR_PRODUCT_VERSION,
+                matched_vendor=service.vendor,
+                matched_product=service.product,
+                matched_version=service.version,
+                matched_cpe=service.cpe,
+                confidence=MatchConfidence.MEDIUM,
+                evidence=[
+                    f"Vendor '{service.vendor}' found in CVE data.",
+                    f"Product '{service.product}' found in CVE data.",
+                    f"Version '{upstream_ver}' found in CVE description.{distro_note}",
+                ],
+                reason=(
+                    f"Vendor '{service.vendor}', product '{service.product}', and "
+                    f"version '{upstream_ver}' all match {vuln.cve_id}. "
+                    f"Manual verification required.{distro_note}"
+                ),
+                verification_required=True,
             )
-    return results
+
+    # Level 4: Product + Version (word-boundary match)
+    if service.product and upstream_ver:
+        if _text_contains_product_version(vuln.description, service.product, upstream_ver):
+            return MatchResult(
+                cve_id=vuln.cve_id,
+                match_method=MatchMethod.PRODUCT_VERSION,
+                matched_vendor="",
+                matched_product=service.product,
+                matched_version=service.version,
+                matched_cpe=service.cpe,
+                confidence=MatchConfidence.MEDIUM,
+                evidence=[
+                    f"Product '{service.product}' and version '{upstream_ver}' "
+                    f"both appear in {vuln.cve_id} description.{distro_note}",
+                ],
+                reason=(
+                    f"Product '{service.product}' and version '{upstream_ver}' "
+                    f"found in {vuln.cve_id} description. Vendor not confirmed. "
+                    f"Manual verification required.{distro_note}"
+                ),
+                verification_required=True,
+            )
+
+    # Level 5: Product Only (word-boundary match; ignore ultra-short generic tokens)
+    # Skip when we know the service version AND the CVE description explicitly cites
+    # different concrete version(s) — avoids turning version mismatches into FPs.
+    if service.product and len(service.product.strip()) >= _MIN_PRODUCT_ONLY_LEN:
+        if upstream_ver and _description_has_contradicting_version(vuln.description, upstream_ver):
+            return None
+        product_in_desc = _token_in_text(vuln.description, service.product)
+        in_cpe = any(
+            cpe_match.get("vulnerable", True)
+            and _token_in_text(cpe_match.get("criteria", ""), service.product)
+            for cpe_match in vuln.cpe_matches
+        )
+        if product_in_desc or in_cpe:
+            return MatchResult(
+                cve_id=vuln.cve_id,
+                match_method=MatchMethod.PRODUCT_ONLY,
+                matched_vendor="",
+                matched_product=service.product,
+                matched_version="",
+                matched_cpe=service.cpe,
+                confidence=MatchConfidence.LOW,
+                evidence=[
+                    f"Product name '{service.product}' found in {vuln.cve_id} data.",
+                    "Version not confirmed — treat as hypothesis only.",
+                ],
+                reason=(
+                    f"Product name '{service.product}' appears in {vuln.cve_id} data "
+                    f"but version could not be matched. Low-confidence hypothesis. "
+                    f"Manual verification required."
+                ),
+                verification_required=True,
+            )
+
+    return None
 
 
 def _serialize_vulns(vulns: list[NVDVulnerability]) -> str:
@@ -835,9 +1068,11 @@ def _serialize_vulns(vulns: list[NVDVulnerability]) -> str:
                 "published": v.published,
                 "modified": v.modified,
                 "references": v.references,
+                "reference_tags": v.reference_tags,
                 "cpe_matches": v.cpe_matches,
                 "weaknesses": v.weaknesses,
                 "source_url": v.source_url,
+                "has_exploit_ref": v.has_exploit_ref,
             }
             for v in vulns
         ]
@@ -846,7 +1081,7 @@ def _serialize_vulns(vulns: list[NVDVulnerability]) -> str:
 
 def _deserialize_vulns(data: str) -> list[NVDVulnerability]:
     """Deserialize cached JSON back to NVDVulnerability list."""
-    items = json.loads(data)
+    items: list[dict[str, Any]] = json.loads(data)
     return [
         NVDVulnerability(
             cve_id=item["cve_id"],
@@ -858,9 +1093,11 @@ def _deserialize_vulns(data: str) -> list[NVDVulnerability]:
             published=item.get("published", ""),
             modified=item.get("modified", ""),
             references=item.get("references", []),
+            reference_tags=item.get("reference_tags", []),
             cpe_matches=item.get("cpe_matches", []),
             weaknesses=item.get("weaknesses", []),
             source_url=item.get("source_url", ""),
+            has_exploit_ref=bool(item.get("has_exploit_ref", False)),
         )
         for item in items
     ]

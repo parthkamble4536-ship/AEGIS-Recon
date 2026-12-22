@@ -1,7 +1,7 @@
 # AEGIS-Recon: Complete Technical System Overview
 
 > **Evidence-Based, AI-Assisted Reconnaissance & Vulnerability Intelligence Platform**
-> *Status: Industry-Standard Upgrade Complete (v0.3.0) | 534 Tests Passing*
+> *Status: Paper-Ready Hardening Complete (v0.3.0) | 585 Tests Passing (unit + security + evaluation)*
 
 ---
 
@@ -118,24 +118,32 @@ OBSERVED > EXTERNAL_INTELLIGENCE > HYPOTHESIS > RECOMMENDATION
 
 ---
 
-## 4. Risk Scoring Engine V2
+## 4. Risk Scoring Engine V2 (`configs/risk_policy.yaml`, `v2.1`)
 
-### Formula
+### Formula (Exact Additive Maximum = 100.0)
 ```
-Priority Score = min(100, CVSS + KEV + EPSS + MatchConfidence + EvidenceStrength + ExploitRef + ServiceExposure + AssetCriticality) × EnvironmentMultiplier
+Base Score = CVSS(35) + KEV(20) + EPSS(15) + ExploitRef(5)
+           + AssetCriticality(10) + Exposure(5) + MatchConfidence(5) + Evidence(5)
+
+If EPSS is None (unavailable) and renormalize_missing_epss=True:
+    Normalized Score = (Base Score / 85.0) × 100.0
+Else:
+    Normalized Score = Base Score
+
+Priority Score = clamp(Normalized Score × EnvironmentMultiplier, 0, 100)
 ```
 
 ### Factor Breakdown
 | Factor | Max Points | Logic |
 | :--- | :--- | :--- |
-| **CVSS Score** | 40 | `min(cvss × 4.0, 40)` |
-| **CISA KEV** | +20 | Confirmed active exploitation |
-| **EPSS** | +15 | Probability × 15; `None` = 0 contribution (NOT low risk) |
-| **Match Confidence** | +15 | HIGH=15, MEDIUM=8, LOW=2 |
-| **Evidence Strength** | +10 | OBSERVED=10, EXTERNAL=8, HYPOTHESIS=3, RECOMMENDATION=0 |
-| **Public Exploit Ref** | +5 | NVD references include exploit-db, PoC URLs |
-| **Service Exposure** | +5 | High-risk ports (21,22,23,25,80,443,445,3306,3389,8080) |
-| **Asset Criticality** | +5 | CRITICAL=5, HIGH=3, MEDIUM=1, LOW=0 |
+| **CVSS Score** | 35.0 | `(cvss / 10.0) × 35.0` (clamped `[0, 10]`) |
+| **CISA KEV** | 20.0 | Confirmed active exploitation |
+| **EPSS** | 15.0 | `probability × 15.0`; `None` triggers weight renormalization (NOT `0.0`) |
+| **Public Exploit Ref** | 5.0 | NVD Exploit tag or public PoC reference |
+| **Asset Criticality** | 10.0 | CRITICAL=10, HIGH=7, MEDIUM=4, LOW=0 |
+| **Asset / Service Exposure** | 5.0 | EXTERNALLY_EXPOSED=5, UNKNOWN high-value service=2.5, INTERNAL=0 |
+| **Match Confidence** | 5.0 | HIGH=5, MEDIUM=2.5, LOW=0.5 |
+| **Evidence Strength** | 5.0 | OBSERVED=5, EXTERNAL=4, HYPOTHESIS=1.5, RECOMMENDATION=0 |
 
 ### Environment Multiplier
 | Environment | Multiplier |
@@ -339,44 +347,47 @@ erDiagram
 
 ## 7. REST API Reference
 
+All endpoints **except `GET /api/health`** consistently enforce `X-API-Key` (when `API_KEY` is set, or fail-closed HTTP 503 when `API_KEY_REQUIRED=true`) and tiered per-IP rate limiting.
+
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/health` | System health (DB, Nmap, Cache) |
-| `POST` | `/api/scans` | Launch a new validated scan |
-| `GET` | `/api/scans` | List all scans |
-| `GET` | `/api/scans/{id}` | Scan details |
-| `POST` | `/api/scans/{id}/enrich` | Correlate against NVD / KEV / EPSS |
-| `GET` | `/api/scans/{id}/findings` | All scored findings |
-| `GET` | `/api/scans/{id}/report` | Download JSON or HTML report |
-| `POST` | `/api/scans/{id}/analyze` | Run AI / deterministic analysis |
-| `GET` | `/api/scans/{id}/diff` | Compare to baseline scan |
-| `GET` | `/api/findings` | Query findings across all scans |
-| `PATCH` | `/api/findings/{id}/status` | Update analyst status |
-| `PATCH` | `/api/findings/{id}/decision` | Record formal decision |
-| `GET` | `/api/findings/{id}/history` | Audit trail |
-| `PATCH` | `/api/findings/{id}/remediation` | Set remediation guidance |
-| `GET` | `/api/findings/{id}/evidence` | Full evidence chain |
-| `POST` | `/api/findings/{id}/evidence` | Add analyst evidence |
-| `GET` | `/api/findings/{id}/why` | Why was this flagged? |
+| `GET` | `/api/health` | Public health check (DB, auth mode, scanner privilege mode) |
+| `POST` | `/api/scans` | Launch a new validated scan (`max_concurrent_scans` enforced) |
+| `GET` | `/api/scans` | List all scans (`limit` 1–100, `offset` ≥ 0) |
+| `GET` | `/api/scans/{scan_id}` | Scan details with hosts and services |
+| `GET` | `/api/scans/{scan_id}/diff?baseline={id}` | Compare to baseline scan |
+| `GET` | `/api/findings/{scan_id}` | All scored findings for a scan |
+| `POST` | `/api/findings/{scan_id}/enrich` | Correlate via NVD / KEV / EPSS + Risk Engine V2 (`v2.1`) |
+| `GET` | `/api/findings/detail/{finding_id}` | Single finding detail |
+| `PATCH` | `/api/findings/{finding_id}/status` | Update analyst status (hash-chained audit log) |
+| `PATCH` | `/api/findings/{finding_id}/decision` | Record formal decision (hash-chained audit log) |
+| `PATCH` | `/api/findings/{finding_id}/remediation` | Set verified remediation guidance (non-AI) |
+| `GET` | `/api/findings/{finding_id}/history` | Hash-chained audit trail |
+| `GET` | `/api/findings/{finding_id}/evidence` | Full hash-chained evidence records |
+| `POST` | `/api/findings/{finding_id}/evidence` | Add analyst evidence (canonical SHA-256 + chain) |
+| `GET` | `/api/findings/{finding_id}/evidence/verify` | Verify SHA-256 chain & HMAC signatures |
+| `GET` | `/api/findings/{finding_id}/why` | Integrity-verified explanation ("Why was this flagged?") |
+| `GET` | `/api/audit/verify` | Verify global append-only `audit_log` hash chain |
 | `GET` | `/api/assets` | List assets |
 | `POST` | `/api/assets` | Create asset |
-| `GET` | `/api/assets/{id}` | Get asset |
-| `PUT` | `/api/assets/{id}` | Update asset |
-| `DELETE` | `/api/assets/{id}` | Delete asset |
+| `GET` | `/api/assets/{asset_id}` | Get asset |
+| `PUT` | `/api/assets/{asset_id}` | Update asset |
+| `DELETE` | `/api/assets/{asset_id}` | Delete asset |
+| `GET` | `/api/reports/{scan_id}/json` | Download JSON report |
+| `GET` | `/api/reports/{scan_id}/html` | Download HTML report |
+| `GET` | `/api/reports/{scan_id}/analysis` | AI or deterministic analysis |
 
 ---
 
 ## 8. Verification & Test Suite
 
-**534 automated tests** across 3 categories:
+**585 automated tests** (16 live-network `integration` tests deselected):
 
 ```
-=================== 534 passed, 16 deselected in 21.38s ===================
-
-tests/unit/                  462 tests  (standard suite, no integration/eval)
-tests/security/ai/            36 tests  (AI safety + dangerous pattern blocking)
-tests/evaluation/             36 tests  (correlation accuracy + performance benchmarks)
+=================== 585 passed, 16 deselected in 35.49s ===================
 ```
+
+See [`docs/EVALUATION_REPORT.md`](EVALUATION_REPORT.md) and `data/evaluation/results.json` for reproducible baseline comparisons (`Naive Substring` / `Legacy Unfiltered CPE` vs. `AEGIS-Recon V2 Matcher`, and `CVSS-Only` / `CVSS+EPSS` / `CVSS+KEV` vs. `AEGIS-Recon Risk Engine V2`).
 
 ### Test Coverage by Module
 | Module | Tests | What Is Tested |
@@ -418,10 +429,11 @@ pip install -r requirements.txt
 ### 2. Configure Allowlist
 Edit `config/allowlist.yaml`:
 ```yaml
-allowlist:
-  targets:
-    - "192.168.56.101"
-    - "192.168.56.0/24"
+targets:
+  - ip: "192.168.56.101"
+    description: "Metasploitable 2"
+  - cidr: "192.168.56.0/24"
+    description: "Authorized lab subnet"
 ```
 
 ### 3. Launch Application
@@ -471,8 +483,9 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 | **P7 — Analyst Workflow** | ✅ | 462 | `01a387d` | Remediation guidance, FP reasons, decision→status mapping |
 | **P8 — CI/CD & Hardening** | ✅ | 462 | `883b67c` | GitHub Actions CI, SECURITY.md, CONTRIBUTING.md |
 | **P9 — Evaluation + AI Security** | ✅ | 534 | `189b7ad` | 36 AI safety tests, 36 eval tests, claim grounding, 18 dangerous patterns |
+| **P10 — Paper-Ready Hardening & Baselines** | ✅ | 585 | `v0.3.0` | Consistent auth/rate-limiting, Risk V2 (`v2.1`) live wiring, hash-chained evidence/audit + HMAC, strict CPE matcher, non-root `-sT` fallback, baseline comparisons & tamper-detection eval |
 
-**Current: `feature/industry-upgrade` at `189b7ad` — 534 tests passing, 0 failing**
+**Current: `main` — 585 tests passing, 0 failing (16 integration tests deselected)**
 
 ---
 

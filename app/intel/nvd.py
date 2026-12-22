@@ -47,9 +47,11 @@ class NVDVulnerability:
     published: str = ""
     modified: str = ""
     references: list[str] = field(default_factory=list)
+    reference_tags: list[str] = field(default_factory=list)
     cpe_matches: list[dict[str, Any]] = field(default_factory=list)
     weaknesses: list[str] = field(default_factory=list)
     source_url: str = ""
+    has_exploit_ref: bool = False
 
 
 def _enforce_rate_limit(max_requests: int) -> None:
@@ -252,12 +254,23 @@ def _parse_nvd_response(data: dict[str, Any]) -> list[NVDVulnerability]:
                 if severity == "unknown" and cvss_v2_score is not None:
                     severity = _cvss_v2_severity(cvss_v2_score)
 
-            # References (limited)
+            # References & exploit reference tags (limited)
             references = []
+            reference_tags: list[str] = []
+            has_exploit_ref = False
             for ref in cve_data.get("references", [])[:10]:
                 url = ref.get("url", "")
                 if url:
                     references.append(url[:500])
+                for tag in ref.get("tags", []) or []:
+                    if isinstance(tag, str):
+                        reference_tags.append(tag)
+                        if tag.lower() == "exploit":
+                            has_exploit_ref = True
+                if not has_exploit_ref and any(
+                    d in url.lower() for d in ("exploit-db.com", "packetstormsecurity.com")
+                ):
+                    has_exploit_ref = True
 
             # CPE match configurations
             cpe_matches = _extract_cpe_matches(cve_data.get("configurations", []))
@@ -280,9 +293,11 @@ def _parse_nvd_response(data: dict[str, Any]) -> list[NVDVulnerability]:
                 published=cve_data.get("published", ""),
                 modified=cve_data.get("lastModified", ""),
                 references=references,
+                reference_tags=sorted(set(reference_tags)),
                 cpe_matches=cpe_matches,
                 weaknesses=weaknesses,
                 source_url=f"https://nvd.nist.gov/vuln/detail/{cve_id}",
+                has_exploit_ref=has_exploit_ref,
             )
             vulnerabilities.append(vuln)
 
@@ -295,17 +310,25 @@ def _parse_nvd_response(data: dict[str, Any]) -> list[NVDVulnerability]:
 
 
 def _extract_cpe_matches(configurations: list[dict]) -> list[dict[str, Any]]:
-    """Extract CPE match criteria from NVD configurations (for version range checks)."""
+    """
+    Extract CPE match criteria from NVD configurations (for version range checks).
+
+    Skips negated nodes (`negate: true`) so exclusion logic is not misread as
+    vulnerable configurations, and preserves node operator metadata.
+    """
     matches: list[dict[str, Any]] = []
 
     for config in configurations:
         for node in config.get("nodes", []):
+            if node.get("negate"):
+                continue
+            operator = node.get("operator", "OR")
             for match in node.get("cpeMatch", []):
                 entry: dict[str, Any] = {
                     "criteria": match.get("criteria", ""),
                     "vulnerable": match.get("vulnerable", False),
+                    "node_operator": operator,
                 }
-                # Version range fields
                 for key in (
                     "versionStartIncluding",
                     "versionStartExcluding",

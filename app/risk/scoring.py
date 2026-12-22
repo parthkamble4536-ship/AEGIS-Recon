@@ -1,8 +1,11 @@
 """
-Explainable risk scoring engine for AEGIS-Recon.
+Legacy Risk Engine V1 (6-factor baseline) for AEGIS-Recon.
 
-Produces a priority score from 0-100 with a list of contributing factors.
-CVSS is always shown separately from the contextual priority score.
+NOTE: Preserved for backward compatibility and baseline comparisons.
+Production enrichment (app/api/findings.py) uses Risk Engine V2
+(app/risk/engine.py), which integrates CVSS, CISA KEV, FIRST EPSS,
+exploit references, asset criticality, exposure, evidence tier,
+match confidence, and environment multiplier on a normalized 0–100 scale.
 
 Scoring philosophy:
 - CVSS is an input, not the output. It measures theoretical severity.

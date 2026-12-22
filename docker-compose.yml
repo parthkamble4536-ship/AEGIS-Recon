@@ -3,16 +3,21 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: aegis-recon:latest
+    image: aegis-recon:0.3.0
     container_name: aegis-recon
     restart: unless-stopped
+    # Bind to loopback by default so the dashboard is not exposed on LAN unintentionally.
+    # Change to "8000:8000" only after setting API_KEY and API_KEY_REQUIRED=true in .env.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
-      # Persistent SQLite database storage across container recreations
       - aegis-data:/app/data
-      # Target allowlist mounted directly so user can update scope without image rebuild
       - ./config/allowlist.yaml:/app/config/allowlist.yaml:ro
+      - ./configs/risk_policy.yaml:/app/configs/risk_policy.yaml:ro
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
     env_file:
       - path: .env
         required: false
@@ -21,6 +26,15 @@ services:
       - API_PORT=8000
       - DATABASE_PATH=/app/data/aegis_recon.db
       - ALLOWLIST_PATH=/app/config/allowlist.yaml
+      - RISK_POLICY_PATH=/app/configs/risk_policy.yaml
+      - NMAP_UNPRIVILEGED_FALLBACK=true
+      # Uncomment below (and set API_KEY in .env) to fail closed when deployed beyond localhost:
+      # - API_KEY_REQUIRED=true
+    # Optional: Uncomment ONLY if you specifically need raw-socket SYN (-sS) / OS (-O) scans
+    # inside an authorized lab network. Without these, NMAP_UNPRIVILEGED_FALLBACK=true runs -sT.
+    # cap_add:
+    #   - NET_RAW
+    #   - NET_ADMIN
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/api/health"]
       interval: 30s
@@ -38,4 +52,3 @@ networks:
   aegis-net:
     name: aegis-recon-net
     driver: bridge
-

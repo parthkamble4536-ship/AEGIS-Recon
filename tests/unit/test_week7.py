@@ -315,12 +315,13 @@ class TestCVEMatchingMocked:
         score: float = 9.8,
         severity: str = "CRITICAL",
         cpe_matches: list[dict] | None = None,
+        description: str | None = None,
     ) -> Any:
         from app.intel.nvd import NVDVulnerability
 
         return NVDVulnerability(
             cve_id=cve_id,
-            description=f"Test vulnerability {cve_id}",
+            description=description if description is not None else f"Test vulnerability {cve_id}",
             cvss_v3_score=score,
             cvss_v3_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
             cvss_v2_score=None,
@@ -397,7 +398,12 @@ class TestCVEMatchingMocked:
     def test_keyword_fallback_when_no_cpe_results(self) -> None:
         from app.intel.matcher import match_service_cves
 
-        vuln = self._make_vuln("CVE-2022-0001", score=7.5, severity="HIGH")
+        vuln = self._make_vuln(
+            "CVE-2022-0001",
+            score=7.5,
+            severity="HIGH",
+            description="Apache httpd 2.2.8 remote denial of service vulnerability.",
+        )
 
         with (
             patch("app.intel.matcher.search_cves_by_cpe", return_value=[]),

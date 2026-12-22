@@ -1,50 +1,60 @@
 """
 Risk Engine V2 for AEGIS-Recon.
 
-Extends the original scoring engine (app/risk/scoring.py) with:
-- EPSS integration (unavailable = None, not 0)
-- Asset criticality and environment context
-- Configurable policy weights (configs/risk_policy.yaml)
-- Environment multiplier
-- Reproducible scoring_policy_version tracking
+Integrates ALL prioritized risk dimensions on a strictly normalized [0, 100] scale:
+- CVSS base score (default 35 pts max)
+- CISA KEV active exploitation status (default +20 pts)
+- FIRST EPSS 30-day exploit probability (default 15 pts max; None = unavailable,
+  optionally renormalized across available signals instead of conflated with 0.0)
+- Public exploit references (default +5 pts)
+- Asset criticality (default 0–10 pts)
+- Asset / service exposure (default 0–5 pts; uses asset_exposure when known)
+- Correlation match confidence (default 0.5–5 pts)
+- Evidence provenance tier (default 0–5 pts)
+- Environment multiplier (PRODUCTION=1.0, STAGING=0.9, TEST=0.7, DEV=0.6, LAB=0.5)
 
-The original calculate_risk() in scoring.py is PRESERVED — this engine
-wraps and extends it without replacing it.
-
-Every score produced here is:
-1. Reproducible (same inputs → same output)
-2. Explainable (every factor recorded with impact and detail)
-3. Auditable (policy version stored with each assessment)
+Default additive weights sum cleanly to EXACTLY 100.0 (no arbitrary saturation
+above 100 before clamping). Every score is reproducible, explainable, and tagged
+with `scoring_policy_version`.
 """
 
 from __future__ import annotations
 
+import math
+
+from app.config import get_settings
 from app.core.logging import get_logger
 from app.risk.factors import (
     asset_criticality_factor,
+    asset_exposure_factor,
     confidence_factor,
     cvss_factor,
     epss_factor,
     evidence_factor,
     exploit_ref_factor,
     kev_factor,
-    service_exposure_factor,
 )
 from app.risk.models import RiskAssessmentV2, RiskPolicyWeights, ScoringFactor
 from app.risk.policy import load_policy
 
 logger = get_logger(__name__)
 
-# Module-level policy cache (reload on process restart)
 _policy: RiskPolicyWeights | None = None
 
 
 def get_policy() -> RiskPolicyWeights:
-    """Return the current risk policy, loading it on first call."""
+    """Return the current risk policy, loading it from Settings.risk_policy_path."""
     global _policy
     if _policy is None:
-        _policy = load_policy()
+        settings = get_settings()
+        _policy = load_policy(settings.risk_policy_path_resolved)
     return _policy
+
+
+def reset_policy_cache() -> None:
+    """Clear the cached risk policy (for testing or policy reload)."""
+    global _policy
+    _policy = None
 
 
 def calculate_risk_v2(
@@ -65,79 +75,93 @@ def calculate_risk_v2(
     policy: RiskPolicyWeights | None = None,
 ) -> RiskAssessmentV2:
     """
-    Calculate an explainable, context-aware priority score for a finding.
+    Calculate an explainable, context-aware priority score (0–100).
 
-    Uses the V2 risk engine with configurable policy weights, EPSS integration,
-    and asset context (criticality, environment, exposure).
-
-    CRITICAL: epss_probability=None means EPSS data is UNAVAILABLE.
-              It is NOT treated as low exploit probability.
-
-    Args:
-        cvss_score:         CVSS v3 or v2 base score (0–10).
-        cvss_severity:      CVSS severity label from NVD.
-        confidence:         Match confidence (high/medium/low or HIGH/MEDIUM/LOW).
-        evidence_type:      Evidence classification (observed/external_intelligence/hypothesis/recommendation).
-        is_kev:             CVE in CISA KEV catalog.
-        has_exploit_ref:    Public exploit references in NVD data.
-        epss_probability:   EPSS probability [0–1] or None if unavailable.
-        service_name:       Service name (e.g., "http", "ssh").
-        port:               Port number.
-        match_method:       How the CVE was correlated.
-        asset_criticality:  Asset criticality (LOW/MEDIUM/HIGH/CRITICAL).
-        asset_environment:  Asset environment (LAB/DEV/TEST/STAGING/PRODUCTION).
-        asset_exposure:     Asset exposure (INTERNAL/EXTERNALLY_EXPOSED/UNKNOWN).
-        policy:             Override policy weights (uses loaded policy if None).
-
-    Returns:
-        RiskAssessmentV2 with score, label, full factor breakdown, and policy version.
+    Missing EPSS semantics:
+        `epss_probability=None` means EPSS data is unavailable. When
+        `weights.renormalize_missing_epss` is True, the score is normalized
+        against the available weight denominator (`max_base - epss_weight`) so
+        missing data is not silently treated as a 0.0 probability.
     """
     weights = policy or get_policy()
     factors: list[ScoringFactor] = []
     raw_score = 0.0
 
     # ── Factor 1: CVSS ────────────────────────────────────────────────────────
-    f = cvss_factor(cvss_score, cvss_severity, weights)
-    factors.append(f)
-    raw_score += f.impact
+    f_cvss = cvss_factor(cvss_score, cvss_severity, weights)
+    factors.append(f_cvss)
+    raw_score += f_cvss.impact
 
     # ── Factor 2: KEV ─────────────────────────────────────────────────────────
-    f2 = kev_factor(is_kev, weights)
-    if f2:
-        factors.append(f2)
-        raw_score += f2.impact
+    f_kev = kev_factor(is_kev, weights)
+    if f_kev:
+        factors.append(f_kev)
+        raw_score += f_kev.impact
 
     # ── Factor 3: EPSS ────────────────────────────────────────────────────────
-    f3 = epss_factor(epss_probability, weights)
-    factors.append(f3)
-    raw_score += f3.impact
+    f_epss = epss_factor(epss_probability, weights)
+    factors.append(f_epss)
+    raw_score += f_epss.impact
+    epss_missing = epss_probability is None or not math.isfinite(float(epss_probability))
 
     # ── Factor 4: Exploit Reference ───────────────────────────────────────────
-    f4 = exploit_ref_factor(has_exploit_ref, weights)
-    if f4:
-        factors.append(f4)
-        raw_score += f4.impact
+    f_exp_ref = exploit_ref_factor(has_exploit_ref, weights)
+    if f_exp_ref:
+        factors.append(f_exp_ref)
+        raw_score += f_exp_ref.impact
 
     # ── Factor 5: Match Confidence ────────────────────────────────────────────
-    f5 = confidence_factor(confidence, match_method, weights)
-    factors.append(f5)
-    raw_score += f5.impact
+    f_conf = confidence_factor(confidence, match_method, weights)
+    factors.append(f_conf)
+    raw_score += f_conf.impact
 
     # ── Factor 6: Evidence Type ───────────────────────────────────────────────
-    f6 = evidence_factor(evidence_type, weights)
-    factors.append(f6)
-    raw_score += f6.impact
+    f_ev = evidence_factor(evidence_type, weights)
+    factors.append(f_ev)
+    raw_score += f_ev.impact
 
-    # ── Factor 7: Service Exposure ────────────────────────────────────────────
-    f7 = service_exposure_factor(service_name, port, weights)
-    if f7:
-        factors.append(f7)
-        raw_score += f7.impact
+    # ── Factor 7: Asset / Service Exposure ────────────────────────────────────
+    f_exposure = asset_exposure_factor(asset_exposure, service_name, port, weights)
+    factors.append(f_exposure)
+    raw_score += f_exposure.impact
 
     # ── Factor 8: Asset Criticality ───────────────────────────────────────────
-    f8 = asset_criticality_factor(asset_criticality, weights)
-    factors.append(f8)
-    raw_score += f8.impact
+    f_crit = asset_criticality_factor(asset_criticality, weights)
+    factors.append(f_crit)
+    raw_score += f_crit.impact
+
+    # ── Normalize to 0–100 (and handle missing EPSS neutrally) ───────────────
+    max_possible = weights.max_base_score
+    available_denominator = max_possible
+    if epss_missing and weights.renormalize_missing_epss and weights.epss_weight > 0:
+        available_denominator = max(max_possible - weights.epss_weight, 1.0)
+        pre_norm = raw_score
+        raw_score = (raw_score / available_denominator) * 100.0
+        factors.append(
+            ScoringFactor(
+                name="Missing-Data Normalization",
+                impact=round(raw_score - pre_norm, 2),
+                detail=(
+                    f"EPSS unavailable; normalized {pre_norm:.2f}/{available_denominator:.1f} "
+                    f"to 0–100 scale ({raw_score:.2f})."
+                ),
+                weight_used=available_denominator,
+            )
+        )
+    elif max_possible > 0 and abs(max_possible - 100.0) > 1e-6:
+        pre_norm = raw_score
+        raw_score = (raw_score / max_possible) * 100.0
+        factors.append(
+            ScoringFactor(
+                name="Policy Scale Normalization",
+                impact=round(raw_score - pre_norm, 2),
+                detail=(
+                    f"Scaled custom policy sum {pre_norm:.2f}/{max_possible:.1f} "
+                    f"to 0–100 scale ({raw_score:.2f})."
+                ),
+                weight_used=max_possible,
+            )
+        )
 
     # ── Environment multiplier ────────────────────────────────────────────────
     env_multipliers = {
@@ -147,7 +171,10 @@ def calculate_risk_v2(
         "DEV": weights.env_dev_multiplier,
         "LAB": weights.env_lab_multiplier,
     }
-    multiplier = env_multipliers.get(asset_environment.upper(), weights.env_lab_multiplier)
+    multiplier = env_multipliers.get(
+        (asset_environment or "LAB").strip().upper(),
+        weights.env_lab_multiplier,
+    )
 
     if multiplier != 1.0:
         pre_mult = raw_score
@@ -155,7 +182,7 @@ def calculate_risk_v2(
         factors.append(
             ScoringFactor(
                 name="Environment Multiplier",
-                impact=round(raw_score - pre_mult, 1),
+                impact=round(raw_score - pre_mult, 2),
                 detail=(
                     f"Environment: {asset_environment}. Score multiplied by {multiplier:.2f}x."
                 ),
@@ -173,7 +200,9 @@ def calculate_risk_v2(
         label=label,
         asset_criticality=asset_criticality,
         asset_environment=asset_environment,
+        asset_exposure=asset_exposure,
         is_kev=is_kev,
+        epss_available=not epss_missing,
         policy_version=weights.policy_version,
     )
 
@@ -182,13 +211,13 @@ def calculate_risk_v2(
         priority_label=label,
         cvss_score=cvss_score,
         cvss_severity=cvss_severity,
-        epss_probability=epss_probability,
+        epss_probability=None if epss_missing else float(epss_probability),  # type: ignore[arg-type]
         factors=factors,
         evidence_type=evidence_type,
         confidence=confidence,
-        asset_criticality=asset_criticality,
-        asset_environment=asset_environment,
-        asset_exposure=asset_exposure,
+        asset_criticality=(asset_criticality or "LOW").strip().upper(),
+        asset_environment=(asset_environment or "LAB").strip().upper(),
+        asset_exposure=(asset_exposure or "UNKNOWN").strip().upper(),
         scoring_policy_version=weights.policy_version,
         scoring_policy_name=weights.policy_name,
     )

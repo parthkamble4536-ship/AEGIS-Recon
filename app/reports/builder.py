@@ -23,6 +23,7 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from app import __version__
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -72,7 +73,7 @@ def build_json_report(
     report = {
         "report_id": report_id,
         "generated_at": now,
-        "aegis_version": "1.0.0",
+        "aegis_version": __version__,
         "scan": {
             "id": scan.get("id", ""),
             "target": scan.get("target", ""),

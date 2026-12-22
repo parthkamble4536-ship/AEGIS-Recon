@@ -7,6 +7,32 @@ let currentScanId = null;
 let severityChart = null;
 let evidenceChart = null;
 
+function getApiKey() {
+    try {
+        return sessionStorage.getItem('aegis_api_key') || '';
+    } catch (_) {
+        return '';
+    }
+}
+
+async function apiFetch(url, options = {}) {
+    const key = getApiKey();
+    const headers = Object.assign({}, options.headers || {});
+    if (key && !headers['X-API-Key']) {
+        headers['X-API-Key'] = key;
+    }
+    const res = await fetch(url, Object.assign({}, options, { headers }));
+    if (res.status === 401) {
+        const entered = window.prompt('API key required (X-API-Key):', '');
+        if (entered && entered.trim()) {
+            try { sessionStorage.setItem('aegis_api_key', entered.trim()); } catch (_) {}
+            headers['X-API-Key'] = entered.trim();
+            return fetch(url, Object.assign({}, options, { headers }));
+        }
+    }
+    return res;
+}
+
 // ─── Initialization ────────────────────────────────────
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -72,7 +98,7 @@ async function checkHealth() {
 
 async function selectScanByTarget(targetIp) {
     try {
-        const res = await fetch(`${API_BASE}/scans?limit=50`);
+        const res = await apiFetch(`${API_BASE}/scans?limit=50`);
         const data = await res.json();
         const scans = data.scans || [];
 
@@ -99,7 +125,7 @@ async function selectScanByTarget(targetIp) {
 
 async function loadDashboard() {
     try {
-        const res = await fetch(`${API_BASE}/scans?limit=20`);
+        const res = await apiFetch(`${API_BASE}/scans?limit=20`);
         const data = await res.json();
         const scans = data.scans || [];
 
@@ -116,8 +142,8 @@ async function loadDashboard() {
             }
             try {
                 const [fRes, sRes] = await Promise.all([
-                    fetch(`${API_BASE}/findings/${scan.id}`),
-                    fetch(`${API_BASE}/scans/${scan.id}`)
+                    apiFetch(`${API_BASE}/findings/${scan.id}`),
+                    apiFetch(`${API_BASE}/scans/${scan.id}`)
                 ]);
                 const fData = await fRes.json();
                 const sData = await sRes.json();
@@ -233,8 +259,8 @@ async function updateCharts(scans) {
     for (const scan of scans.slice(0, 10)) {
         try {
             const [fRes, sRes] = await Promise.all([
-                fetch(`${API_BASE}/findings/${scan.id}`),
-                fetch(`${API_BASE}/scans/${scan.id}`)
+                apiFetch(`${API_BASE}/findings/${scan.id}`),
+                apiFetch(`${API_BASE}/scans/${scan.id}`)
             ]);
             const fData = await fRes.json();
             const sData = await sRes.json();
@@ -434,7 +460,7 @@ async function startScan() {
         progressFill.style.width = '50%';
         document.getElementById('scan-progress-text').textContent = 'Scan in progress...';
 
-        const res = await fetch(`${API_BASE}/scans`, {
+        const res = await apiFetch(`${API_BASE}/scans`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ target, profile, ports }),
@@ -476,7 +502,7 @@ async function enrichScan() {
     showToast('Starting CVE enrichment...', 'info');
 
     try {
-        const res = await fetch(`${API_BASE}/findings/${currentScanId}/enrich`, { method: 'POST' });
+        const res = await apiFetch(`${API_BASE}/findings/${currentScanId}/enrich`, { method: 'POST' });
         const data = await res.json();
 
         if (res.ok) {
@@ -502,7 +528,7 @@ function viewScanResults() {
 
 async function loadHistory() {
     try {
-        const res = await fetch(`${API_BASE}/scans?limit=100`);
+        const res = await apiFetch(`${API_BASE}/scans?limit=100`);
         const data = await res.json();
         const scans = data.scans || [];
 
@@ -533,7 +559,7 @@ async function viewScanDetail(scanId) {
 
     try {
         // Load scan data
-        const scanRes = await fetch(`${API_BASE}/scans/${scanId}`);
+        const scanRes = await apiFetch(`${API_BASE}/scans/${scanId}`);
         const scanData = await scanRes.json();
         const scan = scanData.scan || {};
         const services = scanData.services || [];
@@ -589,12 +615,12 @@ async function viewScanDetail(scanId) {
         }
 
         // Load findings
-        const findRes = await fetch(`${API_BASE}/findings/${scanId}`);
+        const findRes = await apiFetch(`${API_BASE}/findings/${scanId}`);
         const findData = await findRes.json();
         renderFindings(findData.findings || [], isHostDown);
 
         // Load analysis
-        const analysisRes = await fetch(`${API_BASE}/reports/${scanId}/analysis`);
+        const analysisRes = await apiFetch(`${API_BASE}/reports/${scanId}/analysis`);
         const analysisData = await analysisRes.json();
         renderAnalysis(analysisData.analysis || {}, isHostDown);
 
@@ -893,7 +919,7 @@ async function loadAIView() {
     select.innerHTML = '<option value="">Loading scans...</option>';
 
     try {
-        const res = await fetch(`${API_BASE}/scans?limit=50`);
+        const res = await apiFetch(`${API_BASE}/scans?limit=50`);
         const data = await res.json();
         allScansList = data.scans || [];
 
@@ -945,7 +971,7 @@ async function fetchAndRenderAIAnalysis(scanId) {
         const scanObj = allScansList.find(s => s.id === scanId);
         const isHostDown = scanObj && scanObj.hosts_up === 0;
 
-        const res = await fetch(`${API_BASE}/reports/${scanId}/analysis`);
+        const res = await apiFetch(`${API_BASE}/reports/${scanId}/analysis`);
         const data = await res.json();
         const analysis = data.analysis || {};
 
@@ -1024,7 +1050,7 @@ async function runAIAnalysisNow() {
         container.innerHTML = '<div style="padding: 1rem; color: var(--accent);">⏳ Generating AI analysis...</div>';
     }
     try {
-        const res = await fetch(`${API_BASE}/reports/${currentScanId}/analysis`);
+        const res = await apiFetch(`${API_BASE}/reports/${currentScanId}/analysis`);
         const data = await res.json();
         renderAnalysis(data.analysis || {});
         showToast('AI analysis completed.', 'success');
@@ -1081,7 +1107,7 @@ async function analystAction(findingId, decision) {
         };
         if (fpReason) body.false_positive_reason = fpReason;
 
-        const res = await fetch(`${API_BASE}/findings/${findingId}/decision`, {
+        const res = await apiFetch(`${API_BASE}/findings/${findingId}/decision`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
@@ -1105,7 +1131,7 @@ async function analystAction(findingId, decision) {
 async function showWhyFlagged(findingId) {
     if (!findingId) return;
     try {
-        const res = await fetch(`${API_BASE}/findings/${findingId}/why`);
+        const res = await apiFetch(`${API_BASE}/findings/${findingId}/why`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
 
@@ -1113,6 +1139,10 @@ async function showWhyFlagged(findingId) {
         const strongest = (data.strongest_type || 'unknown').toUpperCase();
         const sources = (data.sources || []).join(', ') || 'none';
         const items = data.items || [];
+        const integrity = data.integrity || null;
+        const integrityHtml = integrity
+            ? `<div><strong>Chain Integrity:</strong> <span class="badge ${integrity.valid ? 'badge-observed' : 'badge-critical'}">${integrity.valid ? 'VERIFIED' : 'TAMPERED'}</span></div>`
+            : '';
 
         const oldModal = document.getElementById('why-flagged-modal');
         if (oldModal) oldModal.remove();
@@ -1149,6 +1179,7 @@ async function showWhyFlagged(findingId) {
                         <div><strong>Evidence Records:</strong> ${count}</div>
                         <div><strong>Strongest Level:</strong> <span class="badge badge-${escapeHtml(strongest.toLowerCase())}">${escapeHtml(strongest)}</span></div>
                         <div><strong>Sources:</strong> ${escapeHtml(sources)}</div>
+                        ${integrityHtml}
                     </div>
                     ${itemsHtml}
                 </div>
@@ -1177,7 +1208,7 @@ async function enrichCurrentScan() {
     btn.textContent = '⏳ Enriching...';
 
     try {
-        const res = await fetch(`${API_BASE}/findings/${currentScanId}/enrich`, { method: 'POST' });
+        const res = await apiFetch(`${API_BASE}/findings/${currentScanId}/enrich`, { method: 'POST' });
         const data = await res.json();
         showToast(`${data.findings_created} findings created.`, 'success');
         btn.textContent = '✅ Done';

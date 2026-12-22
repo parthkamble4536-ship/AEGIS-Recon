@@ -327,12 +327,15 @@ class TestExplain:
 
 class TestRiskPolicy:
     def test_default_policy_loads(self) -> None:
-        """Default policy has expected field values."""
+        """Default v2.1 policy has expected normalized weights summing to 100."""
         policy = RiskPolicyWeights()
-        assert policy.cvss_weight == 40.0
+        assert policy.cvss_weight == 35.0
         assert policy.kev_bonus == 20.0
-        assert policy.epss_weight == 10.0
-        assert policy.policy_version == "v2.0"
+        assert policy.epss_weight == 15.0
+        assert policy.asset_criticality_critical == 10.0
+        assert policy.asset_exposure_external == 5.0
+        assert policy.max_base_score == pytest.approx(100.0)
+        assert policy.policy_version == "v2.1"
 
     def test_policy_load_missing_file_returns_defaults(self) -> None:
         """Missing YAML file → default weights (no crash)."""
@@ -342,7 +345,8 @@ class TestRiskPolicy:
 
         policy = load_policy(Path("/nonexistent/path/risk_policy.yaml"))
         assert isinstance(policy, RiskPolicyWeights)
-        assert policy.cvss_weight == 40.0
+        assert policy.cvss_weight == 35.0
+        assert policy.max_base_score == pytest.approx(100.0)
 
     def test_model_fields_complete(self) -> None:
         """RiskAssessmentV2 has all required spec fields."""

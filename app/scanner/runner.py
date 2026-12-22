@@ -1,18 +1,21 @@
 """
 Nmap subprocess runner for AEGIS-Recon.
 
-Security design:
+Security & reliability design:
 - NEVER uses shell=True.
-- Arguments come ONLY from validated profiles (frozen tuples).
+- Arguments come ONLY from validated profiles (frozen tuples) via resolve_profile_arguments().
 - Target comes ONLY from the validator (allowlist-checked).
-- Timeout enforced via subprocess timeout AND Nmap's --host-timeout.
-- XML output written to a temp file, not piped (avoids buffer issues).
-- All errors produce typed exceptions, never raw tracebacks.
+- Detects raw-socket privileges and safely downgrades -sS -> -sT (and drops -O)
+  when running unprivileged (e.g., default non-root Docker container).
+- Strips conflicting port flags (-p-, --top-ports) when custom ports are provided.
+- Validates XML completeness (</nmaprun>) before marking non-zero exit scans completed.
+- Never deletes a caller-supplied output_dir.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -21,14 +24,19 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from app.core.errors import (
-    NmapNotFoundError,
-    ScannerError,
-)
+from app.core.errors import NmapNotFoundError, ScannerError
 from app.core.logging import get_logger
-from app.scanner.profiles import get_profile
+from app.scanner.profiles import get_profile, resolve_profile_arguments
 
 logger = get_logger(__name__)
+
+_PRIV_ERROR_HINTS = (
+    "requires root privileges",
+    "you requested a scan type which requires root",
+    "failed to open device",
+    "cap_net_raw",
+    "pcap_open_live",
+)
 
 
 @dataclass
@@ -39,13 +47,14 @@ class ScanResult:
     target: str
     profile: str
     status: str  # "completed", "failed", "timeout"
-    xml_output: str | None = None  # Raw XML content (on success)
-    error_message: str | None = None  # Error description (on failure)
+    xml_output: str | None = None
+    error_message: str | None = None
     start_time: datetime = field(default_factory=lambda: datetime.now(UTC))
     end_time: datetime | None = None
     nmap_version: str | None = None
-    command_args: list[str] = field(default_factory=list)  # For reproducibility (no secrets)
+    command_args: list[str] = field(default_factory=list)
     exit_code: int | None = None
+    effective_mode: str = "syn_privileged"
 
 
 def _resolve_nmap(nmap_path: str = "nmap") -> str | None:
@@ -65,18 +74,7 @@ def _resolve_nmap(nmap_path: str = "nmap") -> str | None:
 
 
 def check_nmap(nmap_path: str = "nmap") -> str:
-    """
-    Verify that Nmap is installed and return its version.
-
-    Args:
-        nmap_path: Path to the nmap binary.
-
-    Returns:
-        Nmap version string.
-
-    Raises:
-        NmapNotFoundError: If Nmap is not found or not executable.
-    """
+    """Verify that Nmap is installed and return its version string."""
     resolved = _resolve_nmap(nmap_path)
     if resolved is None:
         raise NmapNotFoundError(
@@ -90,7 +88,7 @@ def check_nmap(nmap_path: str = "nmap") -> str:
             capture_output=True,
             text=True,
             timeout=10,
-            shell=False,  # NEVER use shell=True
+            shell=False,
         )
         version_line = result.stdout.strip().split("\n")[0] if result.stdout else "unknown"
         logger.info("nmap_found", path=resolved, version=version_line)
@@ -109,93 +107,82 @@ def run_scan(
     timeout: int = 300,
     ports: str | None = None,
     output_dir: Path | None = None,
+    unprivileged_fallback: bool = True,
 ) -> ScanResult:
     """
     Execute an Nmap scan against a validated target.
 
-    IMPORTANT: This function assumes `target` and `profile_name` have already
-    been validated by the validation module. Do NOT call this with raw user input.
-
-    Args:
-        target: Validated target (IP, CIDR, or hostname).
-        profile_name: Name of a validated scan profile.
-        nmap_path: Path to the nmap binary.
-        timeout: Maximum scan duration in seconds.
-        ports: Optional validated port specification (overrides profile).
-        output_dir: Optional directory for XML output (uses tempdir if None).
-
-    Returns:
-        ScanResult with XML output or error information.
-
-    Raises:
-        ScannerError: If the scan cannot be started.
-        NmapNotFoundError: If Nmap is not available.
+    IMPORTANT: Assumes `target`, `profile_name`, and `ports` have already passed
+    validation and allowlist checks.
     """
     scan_id = str(uuid.uuid4())
     start_time = datetime.now(UTC)
 
-    # Resolve nmap binary
     resolved_nmap = _resolve_nmap(nmap_path)
     if resolved_nmap is None:
         raise NmapNotFoundError(f"Nmap not found at '{nmap_path}'.")
 
-    # Get the profile
     profile = get_profile(profile_name)
     if profile is None:
         raise ScannerError(f"Unknown scan profile: {profile_name}")
 
-    # Build the output path
+    created_temp_dir = output_dir is None
     if output_dir is None:
         output_dir = Path(tempfile.mkdtemp(prefix="aegis_scan_"))
     xml_path = output_dir / f"scan_{scan_id}.xml"
 
-    # Build the argument list — ONLY from validated components
-    cmd: list[str] = [resolved_nmap]
-    cmd.extend(profile.arguments)
+    profile_args, effective_mode = resolve_profile_arguments(
+        profile,
+        unprivileged_fallback=unprivileged_fallback,
+        custom_ports=ports,
+    )
+    if effective_mode == "tcp_connect_unprivileged":
+        logger.info(
+            "scan_unprivileged_fallback",
+            scan_id=scan_id,
+            profile=profile_name,
+            detail="Running TCP connect scan (-sT) without -O due to missing raw-socket privileges.",
+        )
 
-    # Add port override if specified
+    cmd: list[str] = [resolved_nmap, *profile_args]
     if ports:
         cmd.extend(["-p", ports])
-
-    # Add XML output
     cmd.extend(["-oX", str(xml_path)])
-
-    # Target is ALWAYS the last argument
     cmd.append(target)
 
-    # Log the command (safe — all args are from validated sources)
     logger.info(
         "scan_starting",
         scan_id=scan_id,
         target=target,
         profile=profile_name,
+        effective_mode=effective_mode,
         timeout=timeout,
         command=cmd,
     )
 
-    # Execute
     try:
         proc = subprocess.run(  # nosec B603
             cmd,
             capture_output=True,
             text=True,
             timeout=timeout,
-            shell=False,  # CRITICAL: Never use shell=True
+            shell=False,
         )
 
         end_time = datetime.now(UTC)
 
-        # Read XML output
         xml_content: str | None = None
         if xml_path.exists():
             xml_content = xml_path.read_text(encoding="utf-8")
 
-        # Nmap uses exit codes: 0 = success, 1 = host seems down, others = error
+        xml_complete = bool(xml_content and "</nmaprun>" in xml_content)
+
         if proc.returncode == 0:
             logger.info(
                 "scan_completed",
                 scan_id=scan_id,
                 target=target,
+                effective_mode=effective_mode,
                 duration_s=(end_time - start_time).total_seconds(),
             )
             return ScanResult(
@@ -207,42 +194,43 @@ def run_scan(
                 start_time=start_time,
                 end_time=end_time,
                 nmap_version=_extract_nmap_version(xml_content),
-                command_args=cmd[1:],  # Exclude nmap path for portability
-                exit_code=0,
-            )
-        else:
-            error_msg = (
-                proc.stderr.strip() if proc.stderr else f"Nmap exited with code {proc.returncode}"
-            )
-            logger.warning(
-                "scan_non_zero_exit",
-                scan_id=scan_id,
-                exit_code=proc.returncode,
-                stderr=error_msg[:500],  # Truncate to prevent log flooding
-            )
-            return ScanResult(
-                scan_id=scan_id,
-                target=target,
-                profile=profile_name,
-                status="completed" if xml_content else "failed",
-                xml_output=xml_content,
-                error_message=error_msg,
-                start_time=start_time,
-                end_time=end_time,
-                nmap_version=_extract_nmap_version(xml_content),
                 command_args=cmd[1:],
-                exit_code=proc.returncode,
+                exit_code=0,
+                effective_mode=effective_mode,
             )
+
+        error_msg = (
+            proc.stderr.strip() if proc.stderr else f"Nmap exited with code {proc.returncode}"
+        )
+        if any(hint in error_msg.lower() for hint in _PRIV_ERROR_HINTS):
+            error_msg = (
+                f"{error_msg} | Hint: Enable NMAP_UNPRIVILEGED_FALLBACK=true for non-root "
+                f"TCP connect scanning (-sT), or grant CAP_NET_RAW/admin privileges."
+            )
+        logger.warning(
+            "scan_non_zero_exit",
+            scan_id=scan_id,
+            exit_code=proc.returncode,
+            stderr=error_msg[:500],
+        )
+        return ScanResult(
+            scan_id=scan_id,
+            target=target,
+            profile=profile_name,
+            status="completed" if xml_complete else "failed",
+            xml_output=xml_content if xml_complete else None,
+            error_message=error_msg,
+            start_time=start_time,
+            end_time=end_time,
+            nmap_version=_extract_nmap_version(xml_content),
+            command_args=cmd[1:],
+            exit_code=proc.returncode,
+            effective_mode=effective_mode,
+        )
 
     except subprocess.TimeoutExpired:
         end_time = datetime.now(UTC)
-        logger.error(
-            "scan_timeout",
-            scan_id=scan_id,
-            target=target,
-            timeout=timeout,
-        )
-        # Try to read partial XML if it exists
+        logger.error("scan_timeout", scan_id=scan_id, target=target, timeout=timeout)
         xml_content = None
         if xml_path.exists():
             try:
@@ -260,6 +248,7 @@ def run_scan(
             start_time=start_time,
             end_time=end_time,
             command_args=cmd[1:],
+            effective_mode=effective_mode,
         )
 
     except OSError as e:
@@ -269,22 +258,23 @@ def run_scan(
         ) from e
 
     finally:
-        # Clean up temp XML file (data is already in ScanResult)
         try:
             if xml_path.exists():
                 xml_path.unlink()
-            if output_dir and output_dir.exists() and not any(output_dir.iterdir()):
+            if (
+                created_temp_dir
+                and output_dir
+                and output_dir.exists()
+                and not any(output_dir.iterdir())
+            ):
                 output_dir.rmdir()
         except OSError:
-            pass  # Best-effort cleanup
+            pass
 
 
 def _extract_nmap_version(xml_content: str | None) -> str | None:
     """Extract Nmap version from XML output for reproducibility metadata."""
     if not xml_content:
         return None
-    # Quick extraction without full XML parsing
-    import re
-
     match = re.search(r'scanner="nmap"[^>]*version="([^"]+)"', xml_content)
     return match.group(1) if match else None

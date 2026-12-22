@@ -4,16 +4,16 @@ Repository functions for finding lifecycle management.
 Handles:
 - Updating finding status (analyst workflow)
 - Updating analyst decision and reason
-- Fetching status history from audit_log
+- Fetching hash-chained status/decision/remediation/evidence history from audit_log
 """
 
 from __future__ import annotations
 
 import json
-import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from app.core.audit import append_audit_entry
 from app.core.logging import get_logger
 from app.db.database import get_db
 from app.diff.models import AnalystDecision, FindingStatus
@@ -30,18 +30,7 @@ def update_finding_status(
     changed_by: str = "analyst",
     reason: str = "",
 ) -> dict[str, Any] | None:
-    """
-    Update the lifecycle status of a finding.
-
-    Args:
-        finding_id: UUID of the finding.
-        status: New FindingStatus value.
-        changed_by: Who made the change (user/system identifier).
-        reason: Optional reason for the status change.
-
-    Returns:
-        Updated finding dict, or None if not found.
-    """
+    """Update the lifecycle status of a finding and record a hash-chained audit entry."""
     if status not in _VALID_STATUS:
         raise ValueError(f"Invalid status: {status!r}. Must be one of {sorted(_VALID_STATUS)}")
 
@@ -54,17 +43,13 @@ def update_finding_status(
         if cursor.rowcount == 0:
             return None
 
-        # Write audit log entry
-        conn.execute(
-            "INSERT INTO audit_log (id, timestamp, user_id, action, target, detail) VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                str(uuid.uuid4()),
-                now,
-                changed_by,
-                "finding_status_changed",
-                finding_id,
-                json.dumps({"new_status": status, "reason": reason}),
-            ),
+        append_audit_entry(
+            conn,
+            action="finding_status_changed",
+            user_id=changed_by,
+            target=finding_id,
+            detail={"new_status": status, "reason": reason},
+            timestamp=now,
         )
         row = conn.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)).fetchone()
 
@@ -80,19 +65,7 @@ def update_finding_decision(
     decided_by: str = "analyst",
     false_positive_reason: str | None = None,
 ) -> dict[str, Any] | None:
-    """
-    Record the analyst's formal decision on a finding.
-
-    Args:
-        finding_id: UUID of the finding.
-        decision: AnalystDecision value.
-        decision_reason: Free-text explanation.
-        decided_by: Who made the decision.
-        false_positive_reason: Structured FalsePositiveReason if applicable.
-
-    Returns:
-        Updated finding dict, or None if not found.
-    """
+    """Record the analyst's formal decision on a finding with a hash-chained audit entry."""
     if decision not in _VALID_DECISION:
         raise ValueError(
             f"Invalid decision: {decision!r}. Must be one of {sorted(_VALID_DECISION)}"
@@ -100,7 +73,6 @@ def update_finding_decision(
 
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    # Auto-map decision to status
     decision_status_map = {
         AnalystDecision.VERIFY: FindingStatus.TRIAGED,
         AnalystDecision.FALSE_POSITIVE: FindingStatus.FALSE_POSITIVE,
@@ -138,23 +110,18 @@ def update_finding_decision(
         if cursor.rowcount == 0:
             return None
 
-        # Audit trail
-        conn.execute(
-            "INSERT INTO audit_log (id, timestamp, user_id, action, target, detail) VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                str(uuid.uuid4()),
-                now,
-                decided_by,
-                "finding_decision_recorded",
-                finding_id,
-                json.dumps(
-                    {
-                        "decision": decision,
-                        "reason": decision_reason,
-                        "false_positive_reason": false_positive_reason,
-                    }
-                ),
-            ),
+        append_audit_entry(
+            conn,
+            action="finding_decision_recorded",
+            user_id=decided_by,
+            target=finding_id,
+            detail={
+                "decision": decision,
+                "reason": decision_reason,
+                "false_positive_reason": false_positive_reason,
+                "mapped_status": auto_status,
+            },
+            timestamp=now,
         )
         row = conn.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)).fetchone()
 
@@ -164,31 +131,36 @@ def update_finding_decision(
 
 
 def get_finding_status_history(finding_id: str) -> list[dict[str, Any]]:
-    """
-    Retrieve audit log entries related to a specific finding.
-
-    Returns a list of audit events in chronological order.
-    """
+    """Retrieve hash-chained audit log entries related to a specific finding."""
     with get_db() as conn:
         rows = conn.execute(
             """
-            SELECT id, timestamp, user_id, action, target, detail
+            SELECT id, timestamp, user_id, action, target, detail,
+                   prev_hash, entry_hash, signature
             FROM audit_log
             WHERE target = ?
-              AND action IN ('finding_status_changed', 'finding_decision_recorded')
-            ORDER BY timestamp ASC
+              AND action IN (
+                  'finding_status_changed',
+                  'finding_decision_recorded',
+                  'finding_remediation_updated',
+                  'evidence_added'
+              )
+            ORDER BY rowid ASC
             """,
             (finding_id,),
         ).fetchall()
 
     result = []
     for row in rows:
-        entry = {
+        entry: dict[str, Any] = {
             "id": row[0],
             "timestamp": row[1],
             "user_id": row[2],
             "action": row[3],
             "target": row[4],
+            "prev_hash": row[6] or "",
+            "entry_hash": row[7] or "",
+            "signature": row[8] or "",
         }
         try:
             entry["detail"] = json.loads(row[5]) if row[5] else {}

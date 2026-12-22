@@ -1,7 +1,7 @@
 """
 Remediation guidance repository for AEGIS-Recon Phase 7.
 
-Updates remediation fields on findings.
+Updates remediation fields on findings with a hash-chained audit log entry.
 Sources must be trusted references only — NEVER AI-fabricated text.
 """
 
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core.audit import append_audit_entry
 from app.core.logging import get_logger
 from app.db.database import get_db
 
@@ -24,22 +25,11 @@ def update_finding_remediation(
     updated_by: str = "analyst",
 ) -> dict[str, Any] | None:
     """
-    Update the remediation guidance fields for a finding.
+    Update remediation guidance fields for a finding and record an audit entry.
 
     All remediation data must come from trusted sources
     (vendor advisories, NVD references, CISA KEV).
     Never pass AI-generated text directly into these fields.
-
-    Args:
-        finding_id: UUID of the finding.
-        vendor: Vendor providing the fix.
-        fixed_version: Version that resolves the vulnerability.
-        advisory_url: URL to the official security advisory.
-        recommended_action: Human-readable remediation action.
-        updated_by: Who is setting the remediation info.
-
-    Returns:
-        Updated finding dict as a plain dict, or None if not found.
     """
     with get_db() as conn:
         cursor = conn.execute(
@@ -60,6 +50,17 @@ def update_finding_remediation(
         if cursor.rowcount == 0:
             return None
 
+        append_audit_entry(
+            conn,
+            action="finding_remediation_updated",
+            user_id=updated_by,
+            target=finding_id,
+            detail={
+                "vendor": vendor,
+                "fixed_version": fixed_version,
+                "advisory_url": advisory_url,
+            },
+        )
         row = conn.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)).fetchone()
 
     if row is None:

@@ -1,0 +1,303 @@
+{
+  "corpus_path": "data/evaluation/eval_corpus.json",
+  "total_cases": 38,
+  "positive_cases": 23,
+  "negative_cases": 15,
+  "detection": {
+    "methods": {
+      "naive_substring": {
+        "tp": 23,
+        "fp": 15,
+        "fn": 0,
+        "tn": 0,
+        "precision": 0.6053,
+        "recall": 1.0,
+        "f1": 0.7541,
+        "fpr": 1.0,
+        "accuracy": 0.6053
+      },
+      "legacy_unfiltered_cpe": {
+        "tp": 23,
+        "fp": 15,
+        "fn": 0,
+        "tn": 0,
+        "precision": 0.6053,
+        "recall": 1.0,
+        "f1": 0.7541,
+        "fpr": 1.0,
+        "accuracy": 0.6053
+      },
+      "aegis_recon_v2": {
+        "tp": 23,
+        "fp": 0,
+        "fn": 0,
+        "tn": 15,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "fpr": 0.0,
+        "accuracy": 1.0
+      }
+    },
+    "aegis_v2_per_fixture": {
+      "metasploitable2": {
+        "tp": 7,
+        "fp": 0,
+        "fn": 0,
+        "tn": 5,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "fpr": 0.0,
+        "accuracy": 1.0
+      },
+      "metasploitable3_linux": {
+        "tp": 6,
+        "fp": 0,
+        "fn": 0,
+        "tn": 4,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "fpr": 0.0,
+        "accuracy": 1.0
+      },
+      "metasploitable3_win": {
+        "tp": 5,
+        "fp": 0,
+        "fn": 0,
+        "tn": 3,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "fpr": 0.0,
+        "accuracy": 1.0
+      },
+      "kioptrix": {
+        "tp": 5,
+        "fp": 0,
+        "fn": 0,
+        "tn": 3,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "fpr": 0.0,
+        "accuracy": 1.0
+      }
+    }
+  },
+  "ranking": {
+    "cvss_only": {
+      "n_findings": 23,
+      "precision_at_5": 0.6,
+      "precision_at_5_urgent": 0.4,
+      "precision_at_10": 0.6,
+      "kev_recall_at_5": 0.0,
+      "kev_recall_at_10": 0.6,
+      "ndcg_at_5": 0.429,
+      "ndcg_at_10": 0.5704,
+      "map": 0.5806,
+      "mrr_urgent": 0.25,
+      "spearman_rho": 0.3468,
+      "top_5": [
+        {
+          "cve_id": "CVE-2002-0082",
+          "score": 98.0,
+          "grade": 1,
+          "is_kev": false
+        },
+        {
+          "cve_id": "CVE-2002-0656",
+          "score": 98.0,
+          "grade": 1,
+          "is_kev": false
+        },
+        {
+          "cve_id": "CVE-2003-0201",
+          "score": 98.0,
+          "grade": 2,
+          "is_kev": false
+        },
+        {
+          "cve_id": "CVE-2007-2447",
+          "score": 98.0,
+          "grade": 3,
+          "is_kev": false
+        },
+        {
+          "cve_id": "CVE-2011-2523",
+          "score": 98.0,
+          "grade": 3,
+          "is_kev": false
+        }
+      ]
+    },
+    "cvss_plus_epss": {
+      "n_findings": 23,
+      "precision_at_5": 1.0,
+      "precision_at_5_urgent": 1.0,
+      "precision_at_10": 0.7,
+      "kev_recall_at_5": 0.6,
+      "kev_recall_at_10": 0.8,
+      "ndcg_at_5": 1.0,
+      "ndcg_at_10": 0.8783,
+      "map": 0.8497,
+      "mrr_urgent": 1.0,
+      "spearman_rho": 0.6524,
+      "top_5": [
+        {
+          "cve_id": "CVE-2007-2447",
+          "score": 97.4,
+          "grade": 3,
+          "is_kev": false
+        },
+        {
+          "cve_id": "CVE-2011-2523",
+          "score": 96.8,
+          "grade": 3,
+          "is_kev": false
+        },
+        {
+          "cve_id": "CVE-2015-3306",
+          "score": 96.2,
+          "grade": 3,
+          "is_kev": true
+        },
+        {
+          "cve_id": "CVE-2014-3120",
+          "score": 95.9,
+          "grade": 3,
+          "is_kev": true
+        },
+        {
+          "cve_id": "CVE-2015-8103",
+          "score": 95.3,
+          "grade": 3,
+          "is_kev": true
+        }
+      ]
+    },
+    "cvss_plus_kev": {
+      "n_findings": 23,
+      "precision_at_5": 1.0,
+      "precision_at_5_urgent": 1.0,
+      "precision_at_10": 0.8,
+      "kev_recall_at_5": 1.0,
+      "kev_recall_at_10": 1.0,
+      "ndcg_at_5": 1.0,
+      "ndcg_at_10": 0.937,
+      "map": 0.8258,
+      "mrr_urgent": 1.0,
+      "spearman_rho": 0.6463,
+      "top_5": [
+        {
+          "cve_id": "CVE-2014-3120",
+          "score": 98.7,
+          "grade": 3,
+          "is_kev": true
+        },
+        {
+          "cve_id": "CVE-2015-3306",
+          "score": 98.7,
+          "grade": 3,
+          "is_kev": true
+        },
+        {
+          "cve_id": "CVE-2015-8103",
+          "score": 98.7,
+          "grade": 3,
+          "is_kev": true
+        },
+        {
+          "cve_id": "CVE-2017-0144",
+          "score": 87.65,
+          "grade": 3,
+          "is_kev": true
+        },
+        {
+          "cve_id": "CVE-2021-41773",
+          "score": 83.75,
+          "grade": 3,
+          "is_kev": true
+        }
+      ]
+    },
+    "aegis_recon_v2": {
+      "n_findings": 23,
+      "precision_at_5": 1.0,
+      "precision_at_5_urgent": 1.0,
+      "precision_at_10": 1.0,
+      "kev_recall_at_5": 1.0,
+      "kev_recall_at_10": 1.0,
+      "ndcg_at_5": 1.0,
+      "ndcg_at_10": 1.0,
+      "map": 1.0,
+      "mrr_urgent": 1.0,
+      "spearman_rho": 0.9199,
+      "top_5": [
+        {
+          "cve_id": "CVE-2014-3120",
+          "score": 97.0,
+          "grade": 3,
+          "is_kev": true
+        },
+        {
+          "cve_id": "CVE-2017-0144",
+          "score": 91.9,
+          "grade": 3,
+          "is_kev": true
+        },
+        {
+          "cve_id": "CVE-2021-41773",
+          "score": 88.5,
+          "grade": 3,
+          "is_kev": true
+        },
+        {
+          "cve_id": "CVE-2015-3306",
+          "score": 84.7,
+          "grade": 3,
+          "is_kev": true
+        },
+        {
+          "cve_id": "CVE-2015-8103",
+          "score": 84.3,
+          "grade": 3,
+          "is_kev": true
+        }
+      ]
+    }
+  },
+  "tamper_detection": {
+    "baseline_evidence_valid": true,
+    "baseline_audit_valid": true,
+    "triggers": {
+      "evidence_update_blocked": true,
+      "audit_update_blocked": true,
+      "audit_delete_blocked": true
+    },
+    "post_trigger_bypass_attacks": [
+      {
+        "attack": "evidence_raw_data_edit",
+        "detected": true
+      },
+      {
+        "attack": "evidence_description_edit",
+        "detected": true
+      },
+      {
+        "attack": "evidence_mid_chain_delete",
+        "detected": true
+      },
+      {
+        "attack": "audit_log_field_edit",
+        "detected": true
+      },
+      {
+        "attack": "audit_log_wrong_hmac_key",
+        "detected": true
+      }
+    ],
+    "detection_rate": 1.0
+  }
+}

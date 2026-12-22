@@ -1,13 +1,45 @@
 """
 Individual risk factor calculators for AEGIS-Recon Risk Engine V2.
 
-Each function takes relevant inputs and returns a ScoringFactor.
-Factors are composable — the engine picks which to apply.
+Each function takes validated/clamped inputs and returns a ScoringFactor.
+Factors are composable and mathematically bounded.
 """
 
 from __future__ import annotations
 
+import math
+
 from app.risk.models import RiskPolicyWeights, ScoringFactor
+
+HIGH_VALUE_SERVICES = frozenset(
+    {
+        "http",
+        "https",
+        "ssl/http",
+        "ssh",
+        "ftp",
+        "smb",
+        "microsoft-ds",
+        "netbios-ssn",
+        "rdp",
+        "ms-wbt-server",
+        "telnet",
+        "mysql",
+        "postgresql",
+        "mssql",
+        "msrpc",
+    }
+)
+HIGH_VALUE_PORTS = frozenset(
+    {21, 22, 23, 25, 80, 135, 139, 443, 445, 3306, 3389, 4848, 5432, 8080, 8443, 8484, 9200}
+)
+
+
+def _clamp_finite(value: float, low: float, high: float) -> float | None:
+    """Return value clamped to [low, high], or None if NaN/Inf."""
+    if not math.isfinite(value):
+        return None
+    return min(max(value, low), high)
 
 
 def cvss_factor(
@@ -15,7 +47,7 @@ def cvss_factor(
     cvss_severity: str,
     weights: RiskPolicyWeights,
 ) -> ScoringFactor:
-    """CVSS base score contribution (scaled 0-10 → 0-weight)."""
+    """CVSS base score contribution (clamped 0-10 → 0-cvss_weight)."""
     if cvss_score is None:
         return ScoringFactor(
             name="CVSS Base Score",
@@ -23,11 +55,19 @@ def cvss_factor(
             detail="No CVSS score available. Score based on other factors only.",
             weight_used=weights.cvss_weight,
         )
-    contribution = min((cvss_score / 10.0) * weights.cvss_weight, weights.cvss_weight)
+    clamped = _clamp_finite(float(cvss_score), 0.0, 10.0)
+    if clamped is None:
+        return ScoringFactor(
+            name="CVSS Base Score",
+            impact=0.0,
+            detail="Invalid non-finite CVSS score ignored.",
+            weight_used=weights.cvss_weight,
+        )
+    contribution = (clamped / 10.0) * weights.cvss_weight
     return ScoringFactor(
         name="CVSS Base Score",
-        impact=round(contribution, 1),
-        detail=f"CVSS {cvss_score}/10 ({cvss_severity}) scaled to {contribution:.1f} points.",
+        impact=round(contribution, 2),
+        detail=f"CVSS {clamped:.1f}/10 ({cvss_severity}) scaled to {contribution:.2f} points.",
         weight_used=weights.cvss_weight,
     )
 
@@ -52,7 +92,8 @@ def epss_factor(
     EPSS probability contribution.
 
     CRITICAL: epss_probability=None means UNAVAILABLE, not low risk.
-    When unavailable, 0 points are added but the factor is recorded.
+    When unavailable, 0 direct points are added here and the engine records/applies
+    missing-data renormalization when `weights.renormalize_missing_epss` is True.
     """
     if epss_probability is None:
         return ScoringFactor(
@@ -61,13 +102,21 @@ def epss_factor(
             detail="EPSS data unavailable — not interpreted as low risk.",
             weight_used=weights.epss_weight,
         )
-    contribution = min(epss_probability * weights.epss_weight, weights.epss_weight)
+    clamped = _clamp_finite(float(epss_probability), 0.0, 1.0)
+    if clamped is None:
+        return ScoringFactor(
+            name="EPSS Score",
+            impact=0.0,
+            detail="EPSS data unavailable (non-finite value) — not interpreted as low risk.",
+            weight_used=weights.epss_weight,
+        )
+    contribution = clamped * weights.epss_weight
     return ScoringFactor(
         name="EPSS Score",
-        impact=round(contribution, 1),
+        impact=round(contribution, 2),
         detail=(
-            f"EPSS probability {epss_probability:.4f} "
-            f"(~{epss_probability * 100:.1f}% chance of exploitation within 30 days)."
+            f"EPSS probability {clamped:.4f} "
+            f"(~{clamped * 100:.1f}% chance of exploitation within 30 days)."
         ),
         weight_used=weights.epss_weight,
     )
@@ -91,13 +140,12 @@ def confidence_factor(
     """Match confidence contribution."""
     conf_map = {
         "high": ("HIGH", weights.confidence_high),
-        "HIGH": ("HIGH", weights.confidence_high),
         "medium": ("MEDIUM", weights.confidence_medium),
-        "MEDIUM": ("MEDIUM", weights.confidence_medium),
         "low": ("LOW", weights.confidence_low),
-        "LOW": ("LOW", weights.confidence_low),
     }
-    label, points = conf_map.get(confidence, ("LOW", weights.confidence_low))
+    label, points = conf_map.get(
+        (confidence or "").strip().lower(), ("LOW", weights.confidence_low)
+    )
     return ScoringFactor(
         name="Match Confidence",
         impact=points,
@@ -108,13 +156,14 @@ def confidence_factor(
 
 def evidence_factor(evidence_type: str, weights: RiskPolicyWeights) -> ScoringFactor:
     """Evidence type contribution."""
+    norm = (evidence_type or "").strip().lower()
     ev_map = {
         "observed": weights.evidence_observed,
         "external_intelligence": weights.evidence_external,
         "hypothesis": weights.evidence_hypothesis,
         "recommendation": weights.evidence_recommendation,
     }
-    points = ev_map.get(evidence_type, weights.evidence_hypothesis)
+    points = ev_map.get(norm, weights.evidence_hypothesis)
     explanations = {
         "observed": "Directly observed in scan output.",
         "external_intelligence": "Correlated from authoritative external source (NVD/CISA KEV).",
@@ -124,7 +173,7 @@ def evidence_factor(evidence_type: str, weights: RiskPolicyWeights) -> ScoringFa
     return ScoringFactor(
         name="Evidence Type",
         impact=points,
-        detail=f"Evidence: {evidence_type}. {explanations.get(evidence_type, '')}",
+        detail=f"Evidence: {norm or 'hypothesis'}. {explanations.get(norm, '')}",
         weight_used=weights.evidence_observed,
     )
 
@@ -135,21 +184,7 @@ def service_exposure_factor(
     weights: RiskPolicyWeights,
 ) -> ScoringFactor | None:
     """Bonus for commonly targeted services/ports."""
-    high_value_services = {
-        "http",
-        "https",
-        "ssh",
-        "ftp",
-        "smb",
-        "rdp",
-        "telnet",
-        "mysql",
-        "postgresql",
-        "mssql",
-    }
-    high_value_ports = {21, 22, 23, 25, 80, 443, 445, 3306, 3389, 5432, 8080, 8443}
-
-    if service_name.lower() in high_value_services or port in high_value_ports:
+    if service_name.lower() in HIGH_VALUE_SERVICES or port in HIGH_VALUE_PORTS:
         return ScoringFactor(
             name="Service Exposure",
             impact=weights.service_exposure_bonus,
@@ -159,23 +194,70 @@ def service_exposure_factor(
     return None
 
 
+def asset_exposure_factor(
+    asset_exposure: str,
+    service_name: str,
+    port: int,
+    weights: RiskPolicyWeights,
+) -> ScoringFactor:
+    """
+    Unified exposure contribution integrating asset network exposure and service type.
+
+    - EXTERNALLY_EXPOSED: full asset_exposure_external points
+    - INTERNAL: asset_exposure_internal points (0.0 by default)
+    - UNKNOWN: service_exposure_bonus if commonly targeted service/port, else 0.0
+      (avoids double-counting exposure when asset exposure is explicitly known).
+    """
+    exp = (asset_exposure or "UNKNOWN").strip().upper()
+    if exp == "EXTERNALLY_EXPOSED":
+        return ScoringFactor(
+            name="Asset Exposure",
+            impact=weights.asset_exposure_external,
+            detail="Asset is externally exposed to untrusted networks.",
+            weight_used=weights.asset_exposure_external,
+        )
+    if exp == "INTERNAL":
+        return ScoringFactor(
+            name="Asset Exposure",
+            impact=weights.asset_exposure_internal,
+            detail="Asset is restricted to internal network scope.",
+            weight_used=weights.asset_exposure_external,
+        )
+    # UNKNOWN exposure — fall back to service/port risk signal
+    svc_factor = service_exposure_factor(service_name, port, weights)
+    if svc_factor is not None:
+        return ScoringFactor(
+            name="Service Exposure",
+            impact=min(weights.service_exposure_bonus, weights.asset_exposure_external),
+            detail=(f"Asset exposure UNKNOWN; service {service_name}:{port} is commonly targeted."),
+            weight_used=weights.asset_exposure_external,
+        )
+    return ScoringFactor(
+        name="Asset Exposure",
+        impact=0.0,
+        detail="Asset exposure UNKNOWN; non-standard/low-exposure service.",
+        weight_used=weights.asset_exposure_external,
+    )
+
+
 def asset_criticality_factor(
     criticality: str,
     weights: RiskPolicyWeights,
 ) -> ScoringFactor:
     """Asset criticality bonus."""
+    crit_norm = (criticality or "LOW").strip().upper()
     crit_map = {
         "CRITICAL": weights.asset_criticality_critical,
         "HIGH": weights.asset_criticality_high,
         "MEDIUM": weights.asset_criticality_medium,
         "LOW": weights.asset_criticality_low,
     }
-    points = crit_map.get(criticality.upper(), 0.0)
+    points = crit_map.get(crit_norm, 0.0)
     return ScoringFactor(
         name="Asset Criticality",
         impact=points,
         detail=(
-            f"Asset criticality: {criticality}. "
+            f"Asset criticality: {crit_norm}. "
             f"{'Business-critical asset — higher priority.' if points > 0 else 'Low criticality asset.'}"
         ),
         weight_used=weights.asset_criticality_critical,

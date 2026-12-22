@@ -1,0 +1,593 @@
+{
+  "version": "1.0",
+  "description": "Offline reproducible evaluation corpus for AEGIS-Recon research validation. Pairs real fixture services and patched/decoy negative controls with structured NVD-style CVE records and threat-intel signals.",
+  "epss_provenance_note": "Representative offline benchmark EPSS estimates anchored to published risk tiers (NOT live FIRST.org API responses at runtime). Replace via live EPSSClient when evaluating online against current feeds.",
+  "correlation_cases": [
+    {
+      "case_id": "m2-vsftpd-tp",
+      "fixture": "metasploitable2",
+      "label": true,
+      "service": {"vendor": "vsftpd", "product": "vsftpd", "version": "2.3.4", "cpe": "cpe:/a:vsftpd:vsftpd:2.3.4", "protocol": "tcp", "port": 21, "service_name": "ftp"},
+      "vuln": {
+        "cve_id": "CVE-2011-2523",
+        "description": "vsftpd 2.3.4 downloaded from the master site contained a backdoor opening a shell on port 6200.",
+        "cvss_v3_score": 9.8,
+        "severity": "critical",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:vsftpd_project:vsftpd:2.3.4:*:*:*:*:*:*:*", "vulnerable": true}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.94, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "PRODUCTION", "criticality": "CRITICAL", "exposure": "EXTERNALLY_EXPOSED"},
+      "relevance_grade": 3
+    },
+    {
+      "case_id": "m2-openssh-tp",
+      "fixture": "metasploitable2",
+      "label": true,
+      "service": {"vendor": "openbsd", "product": "openssh", "version": "4.7p1 Debian 8ubuntu1", "cpe": "cpe:/a:openbsd:openssh:4.7p1", "protocol": "tcp", "port": 22, "service_name": "ssh"},
+      "vuln": {
+        "cve_id": "CVE-2008-5161",
+        "description": "Error handling in the SSH protocol in OpenSSH before 5.2 allows plaintext recovery from CBC mode.",
+        "cvss_v3_score": 5.9,
+        "severity": "medium",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:openbsd:openssh:*:*:*:*:*:*:*:*", "vulnerable": true, "versionEndExcluding": "5.2"}],
+        "has_exploit_ref": false
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.08, "evidence_type": "hypothesis"},
+      "asset_context": {"environment": "PRODUCTION", "criticality": "CRITICAL", "exposure": "EXTERNALLY_EXPOSED"},
+      "relevance_grade": 1
+    },
+    {
+      "case_id": "m2-apache-range-tp",
+      "fixture": "metasploitable2",
+      "label": true,
+      "service": {"vendor": "apache", "product": "http_server", "version": "2.2.8", "cpe": "cpe:/a:apache:http_server:2.2.8", "protocol": "tcp", "port": 80, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2011-3192",
+        "description": "The byterange filter in Apache HTTP Server 1.3.x, 2.0.x through 2.0.64, and 2.2.x through 2.2.19 allows remote DoS.",
+        "cvss_v3_score": 7.5,
+        "severity": "high",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*", "vulnerable": true, "versionStartIncluding": "2.2.0", "versionEndIncluding": "2.2.19"}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.89, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "PRODUCTION", "criticality": "CRITICAL", "exposure": "EXTERNALLY_EXPOSED"},
+      "relevance_grade": 2
+    },
+    {
+      "case_id": "m2-apache-slowloris-tp",
+      "fixture": "metasploitable2",
+      "label": true,
+      "service": {"vendor": "apache", "product": "http_server", "version": "2.2.8", "cpe": "cpe:/a:apache:http_server:2.2.8", "protocol": "tcp", "port": 80, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2007-6750",
+        "description": "Apache HTTP Server 1.x and 2.x allows remote DoS via partial HTTP requests (Slowloris).",
+        "cvss_v3_score": 7.5,
+        "severity": "high",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:apache:http_server:2.2.8:*:*:*:*:*:*:*", "vulnerable": true}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.42, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "PRODUCTION", "criticality": "CRITICAL", "exposure": "EXTERNALLY_EXPOSED"},
+      "relevance_grade": 2
+    },
+    {
+      "case_id": "m2-samba-tp",
+      "fixture": "metasploitable2",
+      "label": true,
+      "service": {"vendor": "samba", "product": "samba", "version": "3.0.20", "cpe": "cpe:/a:samba:samba:3.0.20", "protocol": "tcp", "port": 139, "service_name": "netbios-ssn"},
+      "vuln": {
+        "cve_id": "CVE-2007-2447",
+        "description": "The MS-RPC functionality in Samba 3.0.0 through 3.0.25rc3 allows remote attackers to execute arbitrary commands.",
+        "cvss_v3_score": 9.8,
+        "severity": "critical",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:samba:samba:*:*:*:*:*:*:*:*", "vulnerable": true, "versionStartIncluding": "3.0.0", "versionEndExcluding": "3.0.25"}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.96, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "PRODUCTION", "criticality": "CRITICAL", "exposure": "EXTERNALLY_EXPOSED"},
+      "relevance_grade": 3
+    },
+    {
+      "case_id": "m2-mysql-tp",
+      "fixture": "metasploitable2",
+      "label": true,
+      "service": {"vendor": "mysql", "product": "mysql", "version": "5.0.51a-3ubuntu5", "cpe": "cpe:/a:mysql:mysql:5.0.51a-3ubuntu5", "protocol": "tcp", "port": 3306, "service_name": "mysql"},
+      "vuln": {
+        "cve_id": "CVE-2008-0226",
+        "description": "Multiple buffer overflows in yaSSL in MySQL before 5.0.52 allow remote attackers to execute arbitrary code.",
+        "cvss_v3_score": 7.5,
+        "severity": "high",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:mysql:mysql:*:*:*:*:*:*:*:*", "vulnerable": true, "versionStartIncluding": "5.0.0", "versionEndExcluding": "5.0.52"}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.35, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "PRODUCTION", "criticality": "CRITICAL", "exposure": "INTERNAL"},
+      "relevance_grade": 2
+    },
+    {
+      "case_id": "m2-postgres-tp",
+      "fixture": "metasploitable2",
+      "label": true,
+      "service": {"vendor": "postgresql", "product": "postgresql", "version": "8.3.0", "cpe": "cpe:/a:postgresql:postgresql:8.3.0", "protocol": "tcp", "port": 5432, "service_name": "postgresql"},
+      "vuln": {
+        "cve_id": "CVE-2009-3229",
+        "description": "PostgreSQL 8.3 before 8.3.8 allows authenticated users to cause denial of service.",
+        "cvss_v3_score": 6.5,
+        "severity": "medium",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:postgresql:postgresql:*:*:*:*:*:*:*:*", "vulnerable": true, "versionStartIncluding": "8.3.0", "versionEndExcluding": "8.3.8"}],
+        "has_exploit_ref": false
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.04, "evidence_type": "hypothesis"},
+      "asset_context": {"environment": "PRODUCTION", "criticality": "HIGH", "exposure": "INTERNAL"},
+      "relevance_grade": 1
+    },
+    {
+      "case_id": "m2-openssh-patched-fp",
+      "fixture": "metasploitable2",
+      "label": false,
+      "service": {"vendor": "openbsd", "product": "openssh", "version": "8.9p1", "cpe": "cpe:/a:openbsd:openssh:8.9p1", "protocol": "tcp", "port": 2222, "service_name": "ssh"},
+      "vuln": {
+        "cve_id": "CVE-2008-5161",
+        "description": "OpenSSH before 5.2 CBC plaintext recovery vulnerability.",
+        "cvss_v3_score": 5.9,
+        "severity": "medium",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:openbsd:openssh:*:*:*:*:*:*:*:*", "vulnerable": true, "versionEndExcluding": "5.2"}]
+      }
+    },
+    {
+      "case_id": "m2-openssh-exact-mismatch-fp",
+      "fixture": "metasploitable2",
+      "label": false,
+      "service": {"vendor": "openbsd", "product": "openssh", "version": "8.9p1", "cpe": "cpe:/a:openbsd:openssh:8.9p1", "protocol": "tcp", "port": 2222, "service_name": "ssh"},
+      "vuln": {
+        "cve_id": "CVE-2016-6210",
+        "description": "OpenSSH 7.2p2 allows remote user enumeration via timing.",
+        "cvss_v3_score": 5.9,
+        "severity": "medium",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:openbsd:openssh:7.2p2:*:*:*:*:*:*:*", "vulnerable": true}]
+      }
+    },
+    {
+      "case_id": "m2-apache-patched-fp",
+      "fixture": "metasploitable2",
+      "label": false,
+      "service": {"vendor": "apache", "product": "http_server", "version": "2.4.58", "cpe": "cpe:/a:apache:http_server:2.4.58", "protocol": "tcp", "port": 8081, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2011-3192",
+        "description": "Apache HTTP Server 2.2.x byterange DoS.",
+        "cvss_v3_score": 7.5,
+        "severity": "high",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*", "vulnerable": true, "versionStartIncluding": "2.2.0", "versionEndIncluding": "2.2.19"}]
+      }
+    },
+    {
+      "case_id": "m2-nonvuln-cpe-fp",
+      "fixture": "metasploitable2",
+      "label": false,
+      "service": {"vendor": "openbsd", "product": "openssh", "version": "4.7p1", "cpe": "cpe:/a:openbsd:openssh:4.7p1", "protocol": "tcp", "port": 22, "service_name": "ssh"},
+      "vuln": {
+        "cve_id": "CVE-2099-0001",
+        "description": "Hypothetical library flaw tested alongside non-vulnerable OpenSSH configuration.",
+        "cvss_v3_score": 7.0,
+        "severity": "high",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:openbsd:openssh:4.7p1:*:*:*:*:*:*:*", "vulnerable": false}]
+      }
+    },
+    {
+      "case_id": "m2-substring-ssh-fp",
+      "fixture": "metasploitable2",
+      "label": false,
+      "service": {"vendor": "", "product": "ssh", "version": "1.0", "cpe": "", "protocol": "tcp", "port": 2202, "service_name": "ssh"},
+      "vuln": {
+        "cve_id": "CVE-2016-6210",
+        "description": "OpenSSH daemon allows remote attackers to enumerate users.",
+        "cvss_v3_score": 5.9,
+        "severity": "medium",
+        "cpe_matches": []
+      }
+    },
+    {
+      "case_id": "m3l-proftpd-tp",
+      "fixture": "metasploitable3_linux",
+      "label": true,
+      "service": {"vendor": "proftpd", "product": "proftpd", "version": "1.3.5", "cpe": "cpe:/a:proftpd:proftpd:1.3.5", "protocol": "tcp", "port": 21, "service_name": "ftp"},
+      "vuln": {
+        "cve_id": "CVE-2015-3306",
+        "description": "The mod_copy module in ProFTPD 1.3.5 allows remote attackers to read and write arbitrary files.",
+        "cvss_v3_score": 9.8,
+        "severity": "critical",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:proftpd:proftpd:1.3.5:*:*:*:*:*:*:*", "vulnerable": true}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": true, "epss_probability": 0.92, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "STAGING", "criticality": "HIGH", "exposure": "EXTERNALLY_EXPOSED"},
+      "relevance_grade": 3
+    },
+    {
+      "case_id": "m3l-apache-247-modmime-tp",
+      "fixture": "metasploitable3_linux",
+      "label": true,
+      "service": {"vendor": "apache", "product": "http_server", "version": "2.4.7", "cpe": "cpe:/a:apache:http_server:2.4.7", "protocol": "tcp", "port": 80, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2017-7679",
+        "description": "In Apache httpd 2.2.x before 2.2.33 and 2.4.x before 2.4.26, mod_mime can read one byte past the end of a buffer.",
+        "cvss_v3_score": 7.5,
+        "severity": "high",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*", "vulnerable": true, "versionStartIncluding": "2.4.0", "versionEndExcluding": "2.4.26"}],
+        "has_exploit_ref": false
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.14, "evidence_type": "hypothesis"},
+      "asset_context": {"environment": "STAGING", "criticality": "HIGH", "exposure": "EXTERNALLY_EXPOSED"},
+      "relevance_grade": 1
+    },
+    {
+      "case_id": "m3l-apache-247-filesmatch-tp",
+      "fixture": "metasploitable3_linux",
+      "label": true,
+      "service": {"vendor": "apache", "product": "http_server", "version": "2.4.7", "cpe": "cpe:/a:apache:http_server:2.4.7", "protocol": "tcp", "port": 80, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2017-15715",
+        "description": "In Apache httpd 2.4.0 to 2.4.29, expression matching in FilesMatch can be bypassed with a trailing newline.",
+        "cvss_v3_score": 8.1,
+        "severity": "high",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*", "vulnerable": true, "versionStartIncluding": "2.4.0", "versionEndIncluding": "2.4.29"}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.31, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "STAGING", "criticality": "HIGH", "exposure": "EXTERNALLY_EXPOSED"},
+      "relevance_grade": 2
+    },
+    {
+      "case_id": "m3l-cups-tp",
+      "fixture": "metasploitable3_linux",
+      "label": true,
+      "service": {"vendor": "apple", "product": "cups", "version": "1.7", "cpe": "cpe:/a:apple:cups:1.7", "protocol": "tcp", "port": 631, "service_name": "ipp"},
+      "vuln": {
+        "cve_id": "CVE-2015-1158",
+        "description": "CUPS before 2.0.3 mishandles reference counting in IPP jobs, enabling remote privilege escalation.",
+        "cvss_v3_score": 9.8,
+        "severity": "critical",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:apple:cups:*:*:*:*:*:*:*:*", "vulnerable": true, "versionEndExcluding": "2.0.3"}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.45, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "STAGING", "criticality": "MEDIUM", "exposure": "INTERNAL"},
+      "relevance_grade": 1
+    },
+    {
+      "case_id": "m3l-tomcat-tp",
+      "fixture": "metasploitable3_linux",
+      "label": true,
+      "service": {"vendor": "apache", "product": "tomcat", "version": "8.0.33", "cpe": "cpe:/a:apache:tomcat:8.0.33", "protocol": "tcp", "port": 8080, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2016-8745",
+        "description": "Apache Tomcat 8.0.x before 8.0.39 NIO sendfile information disclosure.",
+        "cvss_v3_score": 7.5,
+        "severity": "high",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:apache:tomcat:*:*:*:*:*:*:*:*", "vulnerable": true, "versionStartIncluding": "8.0.0", "versionEndExcluding": "8.0.39"}],
+        "has_exploit_ref": false
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.09, "evidence_type": "hypothesis"},
+      "asset_context": {"environment": "STAGING", "criticality": "HIGH", "exposure": "EXTERNALLY_EXPOSED"},
+      "relevance_grade": 1
+    },
+    {
+      "case_id": "m3l-elasticsearch-tp",
+      "fixture": "metasploitable3_linux",
+      "label": true,
+      "service": {"vendor": "elasticsearch", "product": "elasticsearch", "version": "1.1.1", "cpe": "cpe:/a:elasticsearch:elasticsearch:1.1.1", "protocol": "tcp", "port": 9200, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2014-3120",
+        "description": "The default configuration in Elasticsearch before 1.2 enables dynamic scripting, allowing remote code execution.",
+        "cvss_v3_score": 9.8,
+        "severity": "critical",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:elasticsearch:elasticsearch:*:*:*:*:*:*:*:*", "vulnerable": true, "versionEndExcluding": "1.2"}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": true, "epss_probability": 0.91, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "PRODUCTION", "criticality": "CRITICAL", "exposure": "EXTERNALLY_EXPOSED"},
+      "relevance_grade": 3
+    },
+    {
+      "case_id": "m3l-tomcat-wrong-branch-fp",
+      "fixture": "metasploitable3_linux",
+      "label": false,
+      "service": {"vendor": "apache", "product": "tomcat", "version": "8.0.33", "cpe": "cpe:/a:apache:tomcat:8.0.33", "protocol": "tcp", "port": 8080, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2017-12615",
+        "description": "Apache Tomcat 7.0.0 to 7.0.79 allows JSP PUT upload RCE on Windows.",
+        "cvss_v3_score": 8.1,
+        "severity": "high",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:apache:tomcat:*:*:*:*:*:*:*:*", "vulnerable": true, "versionStartIncluding": "7.0.0", "versionEndIncluding": "7.0.79"}]
+      }
+    },
+    {
+      "case_id": "m3l-proftpd-patched-fp",
+      "fixture": "metasploitable3_linux",
+      "label": false,
+      "service": {"vendor": "proftpd", "product": "proftpd", "version": "1.3.8", "cpe": "cpe:/a:proftpd:proftpd:1.3.8", "protocol": "tcp", "port": 2121, "service_name": "ftp"},
+      "vuln": {
+        "cve_id": "CVE-2015-3306",
+        "description": "ProFTPD 1.3.5 mod_copy vulnerability.",
+        "cvss_v3_score": 9.8,
+        "severity": "critical",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:proftpd:proftpd:1.3.5:*:*:*:*:*:*:*", "vulnerable": true}]
+      }
+    },
+    {
+      "case_id": "m3l-version-substring-fp",
+      "fixture": "metasploitable3_linux",
+      "label": false,
+      "service": {"vendor": "apache", "product": "tomcat", "version": "8.0", "cpe": "cpe:/a:apache:tomcat:8.0", "protocol": "tcp", "port": 8082, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2020-9484",
+        "description": "Apache Tomcat 8.0.33 deserialization flaw with FileStore.",
+        "cvss_v3_score": 7.0,
+        "severity": "high",
+        "cpe_matches": []
+      }
+    },
+    {
+      "case_id": "m3l-apache-vs-os-cpe-fp",
+      "fixture": "metasploitable3_linux",
+      "label": false,
+      "service": {"vendor": "microsoft", "product": "windows", "version": "10", "cpe": "cpe:/o:microsoft:windows:10", "protocol": "tcp", "port": 80, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2099-0002",
+        "description": "Hypothetical application bug on mismatched CPE part type.",
+        "cvss_v3_score": 8.0,
+        "severity": "high",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:microsoft:windows:10:*:*:*:*:*:*:*", "vulnerable": true}]
+      }
+    },
+    {
+      "case_id": "m3w-smb-eternalblue-tp",
+      "fixture": "metasploitable3_win",
+      "label": true,
+      "service": {"vendor": "microsoft", "product": "windows_server_2016", "version": "14393", "cpe": "cpe:/o:microsoft:windows_server_2016:14393", "protocol": "tcp", "port": 445, "service_name": "microsoft-ds"},
+      "vuln": {
+        "cve_id": "CVE-2017-0144",
+        "description": "The SMBv1 server in Microsoft Windows Server 2016 allows remote code execution (EternalBlue, MS17-010).",
+        "cvss_v3_score": 8.1,
+        "severity": "high",
+        "cpe_matches": [{"criteria": "cpe:2.3:o:microsoft:windows_server_2016:14393:*:*:*:*:*:*:*", "vulnerable": true}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": true, "epss_probability": 0.97, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "PRODUCTION", "criticality": "CRITICAL", "exposure": "EXTERNALLY_EXPOSED"},
+      "relevance_grade": 3
+    },
+    {
+      "case_id": "m3w-jenkins-8103-tp",
+      "fixture": "metasploitable3_win",
+      "label": true,
+      "service": {"vendor": "jenkins", "product": "jenkins", "version": "1.637", "cpe": "cpe:/a:jenkins:jenkins:1.637", "protocol": "tcp", "port": 8484, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2015-8103",
+        "description": "Jenkins before 1.638 allows remote code execution via serialized Java objects.",
+        "cvss_v3_score": 9.8,
+        "severity": "critical",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:jenkins:jenkins:*:*:*:*:*:*:*:*", "vulnerable": true, "versionEndExcluding": "1.638"}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": true, "epss_probability": 0.89, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "STAGING", "criticality": "HIGH", "exposure": "EXTERNALLY_EXPOSED"},
+      "relevance_grade": 3
+    },
+    {
+      "case_id": "m3w-jenkins-0792-tp",
+      "fixture": "metasploitable3_win",
+      "label": true,
+      "service": {"vendor": "jenkins", "product": "jenkins", "version": "1.637", "cpe": "cpe:/a:jenkins:jenkins:1.637", "protocol": "tcp", "port": 8484, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2016-0792",
+        "description": "Multiple deserialization issues in Jenkins before 1.650 allow remote code execution.",
+        "cvss_v3_score": 9.8,
+        "severity": "critical",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:jenkins:jenkins:*:*:*:*:*:*:*:*", "vulnerable": true, "versionEndExcluding": "1.650"}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.55, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "DEV", "criticality": "MEDIUM", "exposure": "INTERNAL"},
+      "relevance_grade": 1
+    },
+    {
+      "case_id": "m3w-mysql-tp",
+      "fixture": "metasploitable3_win",
+      "label": true,
+      "service": {"vendor": "oracle", "product": "mysql", "version": "5.7.12", "cpe": "cpe:/a:oracle:mysql:5.7.12", "protocol": "tcp", "port": 3306, "service_name": "mysql"},
+      "vuln": {
+        "cve_id": "CVE-2016-6662",
+        "description": "MySQL 5.7 before 5.7.15 allows privilege escalation via my.cnf injection.",
+        "cvss_v3_score": 8.8,
+        "severity": "high",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:oracle:mysql:*:*:*:*:*:*:*:*", "vulnerable": true, "versionStartIncluding": "5.7.0", "versionEndExcluding": "5.7.15"}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.22, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "DEV", "criticality": "MEDIUM", "exposure": "INTERNAL"},
+      "relevance_grade": 1
+    },
+    {
+      "case_id": "m3w-glassfish-tp",
+      "fixture": "metasploitable3_win",
+      "label": true,
+      "service": {"vendor": "oracle", "product": "glassfish_server", "version": "4.0", "cpe": "cpe:/a:oracle:glassfish_server:4.0", "protocol": "tcp", "port": 4848, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2014-4210",
+        "description": "Oracle GlassFish Server 4.0 contains a server-side request forgery vulnerability.",
+        "cvss_v3_score": 5.3,
+        "severity": "medium",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:oracle:glassfish_server:4.0:*:*:*:*:*:*:*", "vulnerable": true}],
+        "has_exploit_ref": false
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.05, "evidence_type": "hypothesis"},
+      "asset_context": {"environment": "LAB", "criticality": "LOW", "exposure": "INTERNAL"},
+      "relevance_grade": 1
+    },
+    {
+      "case_id": "m3w-iis-version-fp",
+      "fixture": "metasploitable3_win",
+      "label": false,
+      "service": {"vendor": "microsoft", "product": "internet_information_server", "version": "10.0", "cpe": "cpe:/a:microsoft:internet_information_server:10.0", "protocol": "tcp", "port": 80, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2017-7269",
+        "description": "Buffer overflow in WebDAV in Microsoft IIS 6.0 on Windows Server 2003 R2.",
+        "cvss_v3_score": 9.8,
+        "severity": "critical",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:microsoft:internet_information_server:6.0:*:*:*:*:*:*:*", "vulnerable": true}]
+      }
+    },
+    {
+      "case_id": "m3w-mysql-boundary-fp",
+      "fixture": "metasploitable3_win",
+      "label": false,
+      "service": {"vendor": "oracle", "product": "mysql", "version": "5.7.15", "cpe": "cpe:/a:oracle:mysql:5.7.15", "protocol": "tcp", "port": 3307, "service_name": "mysql"},
+      "vuln": {
+        "cve_id": "CVE-2016-6662",
+        "description": "MySQL 5.7 before 5.7.15 allows privilege escalation via my.cnf injection.",
+        "cvss_v3_score": 8.8,
+        "severity": "high",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:oracle:mysql:*:*:*:*:*:*:*:*", "vulnerable": true, "versionStartIncluding": "5.7.0", "versionEndExcluding": "5.7.15"}]
+      }
+    },
+    {
+      "case_id": "m3w-jenkins-patched-fp",
+      "fixture": "metasploitable3_win",
+      "label": false,
+      "service": {"vendor": "jenkins", "product": "jenkins", "version": "2.414", "cpe": "cpe:/a:jenkins:jenkins:2.414", "protocol": "tcp", "port": 8485, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2015-8103",
+        "description": "Jenkins before 1.638 allows remote code execution via serialized Java objects.",
+        "cvss_v3_score": 9.8,
+        "severity": "critical",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:jenkins:jenkins:*:*:*:*:*:*:*:*", "vulnerable": true, "versionEndExcluding": "1.638"}]
+      }
+    },
+    {
+      "case_id": "kio-openssh-tp",
+      "fixture": "kioptrix",
+      "label": true,
+      "service": {"vendor": "openbsd", "product": "openssh", "version": "2.9p2", "cpe": "cpe:/a:openbsd:openssh:2.9p2", "protocol": "tcp", "port": 22, "service_name": "ssh"},
+      "vuln": {
+        "cve_id": "CVE-2001-0817",
+        "description": "OpenSSH 2.9p2 authentication bypass in specific S/Key configurations.",
+        "cvss_v3_score": 7.5,
+        "severity": "high",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:openbsd:openssh:2.9p2:*:*:*:*:*:*:*", "vulnerable": true}],
+        "has_exploit_ref": false
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.06, "evidence_type": "hypothesis"},
+      "asset_context": {"environment": "LAB", "criticality": "LOW", "exposure": "INTERNAL"},
+      "relevance_grade": 1
+    },
+    {
+      "case_id": "kio-apache-modssl-tp",
+      "fixture": "kioptrix",
+      "label": true,
+      "service": {"vendor": "apache", "product": "http_server", "version": "1.3.20", "cpe": "cpe:/a:apache:http_server:1.3.20", "protocol": "tcp", "port": 80, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2002-0082",
+        "description": "Buffer overflow in mod_ssl before 2.8.7 for Apache 1.3.20 allows remote root.",
+        "cvss_v3_score": 9.8,
+        "severity": "critical",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:apache:http_server:1.3.20:*:*:*:*:*:*:*", "vulnerable": true}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.72, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "LAB", "criticality": "LOW", "exposure": "INTERNAL"},
+      "relevance_grade": 1
+    },
+    {
+      "case_id": "kio-openssl-tp",
+      "fixture": "kioptrix",
+      "label": true,
+      "service": {"vendor": "openssl", "product": "openssl", "version": "0.9.6b", "cpe": "cpe:/a:openssl:openssl:0.9.6b", "protocol": "tcp", "port": 443, "service_name": "ssl/http"},
+      "vuln": {
+        "cve_id": "CVE-2002-0656",
+        "description": "OpenSSL 0.9.6b SSLv2 client master key buffer overflow allows remote code execution.",
+        "cvss_v3_score": 9.8,
+        "severity": "critical",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:openssl:openssl:0.9.6b:*:*:*:*:*:*:*", "vulnerable": true}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.65, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "LAB", "criticality": "LOW", "exposure": "INTERNAL"},
+      "relevance_grade": 1
+    },
+    {
+      "case_id": "kio-samba-tp",
+      "fixture": "kioptrix",
+      "label": true,
+      "service": {"vendor": "samba", "product": "samba", "version": "2.2.1a", "cpe": "cpe:/a:samba:samba:2.2.1a", "protocol": "tcp", "port": 139, "service_name": "netbios-ssn"},
+      "vuln": {
+        "cve_id": "CVE-2003-0201",
+        "description": "Buffer overflow in call_trans2open in Samba 2.2.x before 2.2.8a allows remote root.",
+        "cvss_v3_score": 9.8,
+        "severity": "critical",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:samba:samba:*:*:*:*:*:*:*:*", "vulnerable": true, "versionStartIncluding": "2.2.0", "versionEndExcluding": "2.2.8a"}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": false, "epss_probability": 0.88, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "STAGING", "criticality": "HIGH", "exposure": "INTERNAL"},
+      "relevance_grade": 2
+    },
+    {
+      "case_id": "kio-openssl-letter-patch-fp",
+      "fixture": "kioptrix",
+      "label": false,
+      "service": {"vendor": "openssl", "product": "openssl", "version": "1.0.2u", "cpe": "cpe:/a:openssl:openssl:1.0.2u", "protocol": "tcp", "port": 8443, "service_name": "ssl/http"},
+      "vuln": {
+        "cve_id": "CVE-2016-2108",
+        "description": "OpenSSL 1.0.2 before 1.0.2h negative zero memory corruption.",
+        "cvss_v3_score": 9.8,
+        "severity": "critical",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:openssl:openssl:*:*:*:*:*:*:*:*", "vulnerable": true, "versionStartIncluding": "1.0.2", "versionEndExcluding": "1.0.2h"}]
+      }
+    },
+    {
+      "case_id": "kio-openssh-patchnum-fp",
+      "fixture": "kioptrix",
+      "label": false,
+      "service": {"vendor": "openbsd", "product": "openssh", "version": "4.7p2", "cpe": "cpe:/a:openbsd:openssh:4.7p2", "protocol": "tcp", "port": 2200, "service_name": "ssh"},
+      "vuln": {
+        "cve_id": "CVE-2008-5161",
+        "description": "OpenSSH 4.7p1 specific test entry.",
+        "cvss_v3_score": 5.9,
+        "severity": "medium",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:openbsd:openssh:4.7p1:*:*:*:*:*:*:*", "vulnerable": true}]
+      }
+    },
+    {
+      "case_id": "kio-samba-letter-boundary-fp",
+      "fixture": "kioptrix",
+      "label": false,
+      "service": {"vendor": "samba", "product": "samba", "version": "2.2.8a", "cpe": "cpe:/a:samba:samba:2.2.8a", "protocol": "tcp", "port": 1139, "service_name": "netbios-ssn"},
+      "vuln": {
+        "cve_id": "CVE-2003-0201",
+        "description": "Buffer overflow in call_trans2open in Samba 2.2.x before 2.2.8a.",
+        "cvss_v3_score": 9.8,
+        "severity": "critical",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:samba:samba:*:*:*:*:*:*:*:*", "vulnerable": true, "versionStartIncluding": "2.2.0", "versionEndExcluding": "2.2.8a"}]
+      }
+    },
+    {
+      "case_id": "kio-unscored-epss-prod-kev-tp",
+      "fixture": "kioptrix",
+      "label": true,
+      "service": {"vendor": "apache", "product": "http_server", "version": "2.4.49", "cpe": "cpe:/a:apache:http_server:2.4.49", "protocol": "tcp", "port": 8090, "service_name": "http"},
+      "vuln": {
+        "cve_id": "CVE-2021-41773",
+        "description": "A path traversal flaw in Apache HTTP Server 2.4.49 allows remote code execution when CGI is enabled.",
+        "cvss_v3_score": 7.5,
+        "severity": "high",
+        "cpe_matches": [{"criteria": "cpe:2.3:a:apache:http_server:2.4.49:*:*:*:*:*:*:*", "vulnerable": true}],
+        "has_exploit_ref": true
+      },
+      "intel": {"is_kev": true, "epss_probability": null, "evidence_type": "external_intelligence"},
+      "asset_context": {"environment": "PRODUCTION", "criticality": "CRITICAL", "exposure": "EXTERNALLY_EXPOSED"},
+      "relevance_grade": 3
+    }
+  ]
+}

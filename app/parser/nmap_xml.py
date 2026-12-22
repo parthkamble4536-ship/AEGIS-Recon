@@ -2,7 +2,7 @@
 Nmap XML output parser for AEGIS-Recon.
 
 Parses Nmap's XML output (-oX) into structured Python dataclasses.
-Uses xml.etree.ElementTree (stdlib) — no external XML libs needed.
+Uses defusedxml.ElementTree to protect against XXE, DTD, and billion-laughs attacks.
 
 Design:
 - Extracts hosts, ports, services, versions, CPE strings, OS matches, and scripts.
@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import defusedxml.ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 from app.core.errors import MalformedXMLError, ParserError
 from app.core.logging import get_logger
@@ -88,6 +89,11 @@ def parse_nmap_xml(xml_content: str) -> ParsedScan:
 
     try:
         root = ET.fromstring(xml_content)
+    except DefusedXmlException as e:
+        raise MalformedXMLError(
+            f"Unsafe XML rejected: {e}",
+            detail="XML entities, DTDs, or external references are forbidden.",
+        ) from e
     except ET.ParseError as e:
         raise MalformedXMLError(
             f"Invalid XML: {e}",

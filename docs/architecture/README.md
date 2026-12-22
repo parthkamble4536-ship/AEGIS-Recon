@@ -69,28 +69,32 @@ Measurable Evaluation (tests/evaluation/)
 > **CRITICAL**: A version match NEVER automatically becomes `observed` evidence.  
 > Version presence ≠ confirmed vulnerability.
 
-## Risk Score Factors (V2)
+## Risk Score Factors (V2 — Policy `v2.1`, Exact Sum = 100.0)
 
 | Factor | Max Points | Condition |
 |--------|-----------|-----------|
-| CVSS Base Score | 40 | CVSS × 4.08 |
-| CISA KEV | +20 | In KEV catalog |
-| EPSS | +15 | Scaled by probability |
-| Match Confidence | +10 | HIGH=10, MEDIUM=6, LOW=2 |
-| Evidence Strength | +5 | observed > external > hypothesis |
-| Public Exploit Ref | +5 | External exploit reference present |
-| Service Exposure | +5 | Externally exposed service |
-| Asset Criticality | +10 | CRITICAL=10, HIGH=7, MEDIUM=4, LOW=1 |
+| CVSS Base Score | 35.0 | `(CVSS / 10) × 35.0` |
+| CISA KEV | 20.0 | Actively exploited in CISA KEV catalog |
+| FIRST EPSS | 15.0 | `probability × 15.0` (`None` → missing-data renormalization, never `0.0`) |
+| Public Exploit Ref | 5.0 | NVD Exploit tag or public PoC reference |
+| Asset Criticality | 10.0 | CRITICAL=10, HIGH=7, MEDIUM=4, LOW=0 |
+| Asset / Service Exposure | 5.0 | EXTERNALLY_EXPOSED=5, UNKNOWN high-value service=2.5, INTERNAL=0 |
+| Match Confidence | 5.0 | HIGH=5, MEDIUM=2.5, LOW=0.5 |
+| Evidence Strength | 5.0 | observed=5, external_intelligence=4, hypothesis=1.5, recommendation=0 |
 
-All weights are configurable via `configs/risk_policy.yaml`.
+**Total Additive Base = 100.0** (no arbitrary clamping distortion), followed by the environment multiplier (`PRODUCTION=1.0`, `STAGING=0.9`, `TEST=0.7`, `DEV=0.6`, `LAB=0.5`) and final clamp to `[0, 100]`.
 
-## Safety Invariants
+All weights are configurable and strictly validated via `configs/risk_policy.yaml`.
 
-1. All subprocess calls use `shell=False` (enforced by Bandit)
-2. AI cannot execute commands
-3. Missing EPSS = `None` (not `0.0`) — absence ≠ low risk
+## Safety & Integrity Invariants
+
+1. All subprocess calls use `shell=False` (enforced by Bandit); unprivileged hosts safely downgrade `-sS` → `-sT`
+2. AI cannot execute commands; hallucinated CVEs are rejected
+3. Missing EPSS = `None` (not `0.0`) — neutral missing-data renormalization
 4. Remediation guidance must come from trusted sources only
-5. All targets must be in `config/allowlist.yaml`
+5. All targets must pass canonical IP/CIDR validation against `config/allowlist.yaml`
+6. Consistent `X-API-Key` auth and tiered rate limiting across every non-health endpoint; `X-Forwarded-For` ignored unless direct peer is in `TRUSTED_PROXIES`
+7. Canonical JSON SHA-256 hashing + `prev_hash` chain + optional HMAC-SHA256 signatures + SQLite immutability triggers on `evidence` and `audit_log`
 
 ## Database Schema
 

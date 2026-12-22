@@ -75,6 +75,10 @@ class Evidence:
     content_hash: str
     description: str
     raw_data: str | None = None
+    prev_hash: str = ""
+    record_hash: str = ""
+    signature: str = ""
+    hash_version: str = "v2"
 
 
 @dataclass
@@ -130,6 +134,10 @@ class EvidenceChain:
                     "source_reference": e.source_reference,
                     "collected_at": e.collected_at,
                     "content_hash": e.content_hash,
+                    "prev_hash": e.prev_hash,
+                    "record_hash": e.record_hash,
+                    "signature": e.signature,
+                    "hash_version": e.hash_version,
                     "description": e.description,
                 }
                 for e in self.items

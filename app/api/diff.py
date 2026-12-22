@@ -1,22 +1,19 @@
 """
 API endpoints for scan diff and finding lifecycle management.
 
-Routes:
-    GET   /api/scans/{scan_id}/diff?baseline={scan_a_id}  — Compare two scans
-    PATCH /api/findings/{finding_id}/status               — Update analyst status
-    PATCH /api/findings/{finding_id}/decision             — Record analyst decision
-    PATCH /api/findings/{finding_id}/remediation          — Set remediation guidance
-    GET   /api/findings/{finding_id}/history              — Status/decision history
+All endpoints enforce consistent API key authentication and tiered rate limiting.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from app.core.auth import enforce_api_key
 from app.core.logging import get_logger
+from app.core.ratelimit import limit_api_rate, limit_write_rate
 from app.diff.engine import compare_scans, diff_to_dict
 from app.diff.models import AnalystDecision, FalsePositiveReason, FindingStatus
 from app.diff.remediation import update_finding_remediation
@@ -28,9 +25,6 @@ from app.diff.repository import (
 
 router = APIRouter()
 logger = get_logger(__name__)
-
-
-# ── Request Bodies ────────────────────────────────────────────────────────────
 
 
 class StatusUpdateRequest(BaseModel):
@@ -60,24 +54,16 @@ class RemediationRequest(BaseModel):
     updated_by: str = "analyst"
 
 
-# ── Endpoints ─────────────────────────────────────────────────────────────────
-
-
-@router.get("/scans/{scan_id}/diff", tags=["diff"])
+@router.get(
+    "/scans/{scan_id}/diff",
+    tags=["diff"],
+    dependencies=[Depends(enforce_api_key), Depends(limit_api_rate)],
+)
 def get_scan_diff(
     scan_id: str,
     baseline: str = Query(..., description="ID of the baseline scan to compare against"),
 ) -> dict[str, Any]:
-    """
-    Compare scan_id (current) against baseline (older) and return a diff.
-
-    The diff shows:
-    - new_findings: appeared in current scan, not in baseline
-    - resolved_findings: in baseline, no longer in current scan
-    - persistent_findings: unchanged in both
-    - changed_findings: present in both but severity/score/etc changed
-    - new_services / removed_services
-    """
+    """Compare scan_id (current) against baseline (older) and return a diff."""
     try:
         diff = compare_scans(scan_a_id=baseline, scan_b_id=scan_id)
     except Exception as exc:
@@ -87,14 +73,13 @@ def get_scan_diff(
     return diff_to_dict(diff)
 
 
-@router.patch("/findings/{finding_id}/status", tags=["lifecycle"])
+@router.patch(
+    "/findings/{finding_id}/status",
+    tags=["lifecycle"],
+    dependencies=[Depends(enforce_api_key), Depends(limit_write_rate)],
+)
 def patch_finding_status(finding_id: str, body: StatusUpdateRequest) -> dict[str, Any]:
-    """
-    Update the analyst lifecycle status of a finding.
-
-    Valid statuses: new, triaged, verified, remediation_planned,
-                    remediated, closed, false_positive, accepted_risk
-    """
+    """Update the analyst lifecycle status of a finding."""
     valid = {s.value for s in FindingStatus}
     if body.status not in valid:
         raise HTTPException(
@@ -113,17 +98,13 @@ def patch_finding_status(finding_id: str, body: StatusUpdateRequest) -> dict[str
     return result
 
 
-@router.patch("/findings/{finding_id}/decision", tags=["lifecycle"])
+@router.patch(
+    "/findings/{finding_id}/decision",
+    tags=["lifecycle"],
+    dependencies=[Depends(enforce_api_key), Depends(limit_write_rate)],
+)
 def patch_finding_decision(finding_id: str, body: DecisionRequest) -> dict[str, Any]:
-    """
-    Record the analyst's formal decision on a finding.
-
-    Valid decisions: pending, verify, false_positive, accept_risk, remediate, snooze
-
-    When decision is false_positive, provide a false_positive_reason:
-        incorrect_version, backported_patch, not_applicable,
-        compensating_control, duplicate, other
-    """
+    """Record the analyst's formal decision on a finding."""
     valid_decisions = {d.value for d in AnalystDecision}
     if body.decision not in valid_decisions:
         raise HTTPException(
@@ -151,31 +132,23 @@ def patch_finding_decision(finding_id: str, body: DecisionRequest) -> dict[str, 
     return result
 
 
-@router.get("/findings/{finding_id}/history", tags=["lifecycle"])
+@router.get(
+    "/findings/{finding_id}/history",
+    tags=["lifecycle"],
+    dependencies=[Depends(enforce_api_key), Depends(limit_api_rate)],
+)
 def get_finding_history(finding_id: str) -> list[dict[str, Any]]:
-    """
-    Return the status and decision history for a finding, in chronological order.
-
-    Each entry includes: timestamp, action, user_id, detail.
-    """
+    """Return the hash-chained status, decision, remediation, and evidence history."""
     return get_finding_status_history(finding_id)
 
 
-@router.patch("/findings/{finding_id}/remediation", tags=["lifecycle"])
+@router.patch(
+    "/findings/{finding_id}/remediation",
+    tags=["lifecycle"],
+    dependencies=[Depends(enforce_api_key), Depends(limit_write_rate)],
+)
 def patch_finding_remediation(finding_id: str, body: RemediationRequest) -> dict[str, Any]:
-    """
-    Set remediation guidance for a finding.
-
-    All fields must come from trusted sources (vendor advisories, NVD, CISA KEV).
-    Do NOT pass AI-generated text directly — this endpoint is for verified
-    remediation information only.
-
-    Fields:
-        vendor: Vendor providing the fix (e.g., "Apache Software Foundation")
-        fixed_version: Version that resolves the issue (e.g., "2.15.0")
-        advisory_url: URL to the official advisory
-        recommended_action: Human-readable remediation step
-    """
+    """Set verified remediation guidance for a finding (never AI-fabricated text)."""
     result = update_finding_remediation(
         finding_id=finding_id,
         vendor=body.vendor,

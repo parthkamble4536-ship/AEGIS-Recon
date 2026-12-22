@@ -4,21 +4,23 @@ build-backend = "setuptools.backends._legacy:_Backend"
 
 [project]
 name = "aegis-recon"
-version = "0.1.0"
+version = "0.3.0"
 description = "Evidence-based, AI-assisted reconnaissance and vulnerability intelligence for authorized security assessments."
 readme = "README.md"
 license = {text = "MIT"}
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 authors = [
     {name = "AEGIS-Recon Contributors"},
 ]
 keywords = ["security", "reconnaissance", "vulnerability", "nmap", "CVE", "pentesting"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Intended Audience :: Information Technology",
     "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Security",
 ]
 dependencies = [
@@ -31,6 +33,7 @@ dependencies = [
     "jinja2>=3.1.4",
     "pyyaml>=6.0.2",
     "structlog>=24.4.0",
+    "defusedxml>=0.7.1",
 ]
 
 [project.optional-dependencies]

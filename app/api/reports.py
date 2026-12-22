@@ -10,15 +10,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from app.ai.fallback import generate_deterministic_analysis
 from app.ai.provider import get_ai_provider
 from app.config import get_settings
-from app.core.auth import require_api_key
+from app.core.audit import record_audit_event
+from app.core.auth import enforce_api_key
 from app.core.logging import get_logger
-from app.core.ratelimit import limit_api_rate
+from app.core.ratelimit import _get_client_ip, limit_api_rate
 from app.db.repository import (
     get_findings_for_scan,
     get_hosts_for_scan,
@@ -32,34 +33,42 @@ router = APIRouter()
 
 
 @router.get(
-    "/reports/{scan_id}/json", dependencies=[Depends(require_api_key), Depends(limit_api_rate)]
+    "/reports/{scan_id}/json", dependencies=[Depends(enforce_api_key), Depends(limit_api_rate)]
 )
-async def get_json_report(scan_id: str) -> dict[str, Any]:
+async def get_json_report(scan_id: str, request: Request) -> dict[str, Any]:
     """Generate and return a JSON report for a scan."""
     scan, hosts, services, findings = _load_scan_data(scan_id)
-
     analysis = _get_analysis(scan, services, findings)
-
+    record_audit_event(
+        action="report_exported_json",
+        user_id="api",
+        target=scan_id,
+        ip_address=_get_client_ip(request),
+    )
     return build_json_report(scan, hosts, services, findings, analysis)
 
 
 @router.get(
     "/reports/{scan_id}/html",
     response_class=HTMLResponse,
-    dependencies=[Depends(require_api_key), Depends(limit_api_rate)],
+    dependencies=[Depends(enforce_api_key), Depends(limit_api_rate)],
 )
-async def get_html_report(scan_id: str) -> HTMLResponse:
+async def get_html_report(scan_id: str, request: Request) -> HTMLResponse:
     """Generate and return an HTML report for a scan."""
     scan, hosts, services, findings = _load_scan_data(scan_id)
-
     analysis = _get_analysis(scan, services, findings)
-
     html = build_html_report(scan, hosts, services, findings, analysis)
+    record_audit_event(
+        action="report_exported_html",
+        user_id="api",
+        target=scan_id,
+        ip_address=_get_client_ip(request),
+    )
     return HTMLResponse(content=html)
 
 
 @router.get(
-    "/reports/{scan_id}/analysis", dependencies=[Depends(require_api_key), Depends(limit_api_rate)]
+    "/reports/{scan_id}/analysis", dependencies=[Depends(enforce_api_key), Depends(limit_api_rate)]
 )
 async def get_analysis(scan_id: str) -> dict[str, Any]:
     """Get AI or deterministic analysis for a scan."""

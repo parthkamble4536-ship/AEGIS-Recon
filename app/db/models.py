@@ -100,8 +100,20 @@ CREATE TABLE IF NOT EXISTS findings (
     kev_due_date TEXT,
     -- KEV remediation due date
     priority_score REAL,
+    priority_label TEXT,
     priority_factors TEXT,
     -- JSON: list of factors that contributed to the score
+    epss_probability REAL,
+    -- FIRST EPSS 30-day probability [0..1]; NULL = unavailable (never 0)
+    epss_percentile REAL,
+    -- FIRST EPSS percentile [0..1]; NULL = unavailable
+    scoring_policy_version TEXT,
+    -- Policy version recorded for reproducibility (e.g., "v2.1")
+    asset_criticality TEXT,
+    asset_environment TEXT,
+    asset_exposure TEXT,
+    verification_required INTEGER DEFAULT 1,
+    -- 1 = manual verification required (version match is hypothesis)
     match_detail TEXT,
     -- How the CVE was matched (CPE, version range, etc.)
     intel_timestamp TEXT,
@@ -140,7 +152,7 @@ CREATE TABLE IF NOT EXISTS intel_cache (
     expires_at TEXT NOT NULL
 );
 
--- Audit log (populated in Week 4)
+-- Audit log (append-only, SHA-256 hash-chained)
 CREATE TABLE IF NOT EXISTS audit_log (
     id TEXT PRIMARY KEY,
     timestamp TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
@@ -149,7 +161,10 @@ CREATE TABLE IF NOT EXISTS audit_log (
     -- e.g., "scan_started", "report_exported", "target_rejected"
     target TEXT,
     detail TEXT,
-    ip_address TEXT
+    ip_address TEXT,
+    prev_hash TEXT NOT NULL DEFAULT '',
+    entry_hash TEXT NOT NULL DEFAULT '',
+    signature TEXT NOT NULL DEFAULT ''
 );
 
 -- Reports table: generated reports
@@ -194,7 +209,7 @@ CREATE TABLE IF NOT EXISTS assets (
 
 CREATE INDEX IF NOT EXISTS idx_assets_ip ON assets(ip);
 
--- Evidence table: provenance and evidence chain for findings (Phase 6)
+-- Evidence table: tamper-evident hash-chained provenance for findings (Phase 6+)
 CREATE TABLE IF NOT EXISTS evidence (
     evidence_id TEXT PRIMARY KEY,
     finding_id TEXT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
@@ -206,7 +221,14 @@ CREATE TABLE IF NOT EXISTS evidence (
     -- URL, API endpoint, rule ID, or other reference
     collected_at TEXT NOT NULL,
     content_hash TEXT NOT NULL DEFAULT '',
-    -- SHA-256 of evidence content for integrity
+    -- Canonical SHA-256 over all evidence fields
+    prev_hash TEXT NOT NULL DEFAULT '',
+    -- Hash chain link to previous evidence record for the same finding
+    record_hash TEXT NOT NULL DEFAULT '',
+    -- SHA-256(prev_hash || '|' || content_hash)
+    signature TEXT NOT NULL DEFAULT '',
+    -- Optional HMAC-SHA256 signature over record_hash
+    hash_version TEXT NOT NULL DEFAULT 'v2',
     description TEXT NOT NULL DEFAULT '',
     raw_data TEXT,
     -- Optional raw payload (may be omitted for large data)
@@ -214,4 +236,23 @@ CREATE TABLE IF NOT EXISTS evidence (
 );
 
 CREATE INDEX IF NOT EXISTS idx_evidence_finding_id ON evidence(finding_id);
+
+-- Immutability triggers: prevent silent in-place tampering with audit & evidence records
+CREATE TRIGGER IF NOT EXISTS trg_audit_log_no_update
+BEFORE UPDATE ON audit_log
+BEGIN
+    SELECT RAISE(ABORT, 'audit_log is append-only and cannot be updated');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_audit_log_no_delete
+BEFORE DELETE ON audit_log
+BEGIN
+    SELECT RAISE(ABORT, 'audit_log is append-only and cannot be deleted');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_evidence_no_update
+BEFORE UPDATE ON evidence
+BEGIN
+    SELECT RAISE(ABORT, 'evidence records are immutable and cannot be updated');
+END;
 """

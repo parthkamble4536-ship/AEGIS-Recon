@@ -354,21 +354,21 @@
             <span class="text-[10px] font-mono px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded font-semibold">FORMULATION</span>
           </div>
           <div class="formula-box text-xs text-slate-800 mb-2" contenteditable="true">
-            <div class="font-bold text-[#0f2b5c] mb-1">Composite Priority Score Formulation (0 to 100):</div>
-            Priority = [ w_cvss · S_cvss + w_kev · B_kev + w_epss · P_epss ] · C_asset · E_exposure
+            <div class="font-bold text-[#0f2b5c] mb-1">Composite Priority Score (Policy v2.1, Exact Base = 100):</div>
+            Priority = clamp([ CVSS(35) + KEV(20) + EPSS(15) + ExploitRef(5) + Asset(10) + Exposure(5) + Conf(5) + Evidence(5) ] × EnvMult, 0, 100)
           </div>
           <div class="grid grid-cols-2 gap-2 text-[11px] text-slate-700">
             <div class="bg-slate-50 p-2 rounded border border-slate-200" contenteditable="true">
-              <span class="font-bold text-slate-900">• S_cvss (40%):</span> NIST NVD CVSS v3.1 base score normalized to [0, 100].
+              <span class="font-bold text-slate-900">• CVSS (35 pts):</span> NIST NVD CVSS v3.1/v2 base score scaled to [0, 35].
             </div>
             <div class="bg-slate-50 p-2 rounded border border-slate-200" contenteditable="true">
-              <span class="font-bold text-slate-900">• B_kev (+25 Boost):</span> Binary indicator of CISA Known Exploited Vulnerability.
+              <span class="font-bold text-slate-900">• KEV (+20 pts):</span> Binary CISA Known Exploited Vulnerability signal.
             </div>
             <div class="bg-slate-50 p-2 rounded border border-slate-200" contenteditable="true">
-              <span class="font-bold text-slate-900">• P_epss (+15 Boost):</span> FIRST EPSS exploit probability in next 30 days.
+              <span class="font-bold text-slate-900">• EPSS (15 pts):</span> FIRST EPSS 30-day prob. (None renormalized, never 0).
             </div>
             <div class="bg-slate-50 p-2 rounded border border-slate-200" contenteditable="true">
-              <span class="font-bold text-slate-900">• C_asset Context:</span> Production=1.5×, Staging=1.2×, Dev=1.0×, Lab=0.8×.
+              <span class="font-bold text-slate-900">• Context & EnvMult:</span> Prod=1.0×, Stage=0.9×, Test=0.7×, Dev=0.6×, Lab=0.5×.
             </div>
           </div>
         </article>
@@ -579,7 +579,7 @@
               <div class="text-[10px] text-slate-600 font-medium">Scope Violation</div>
             </div>
             <div class="p-1.5 bg-blue-50 border border-blue-200 rounded">
-              <div class="text-base font-extrabold text-blue-700">550</div>
+              <div class="text-base font-extrabold text-blue-700">585</div>
               <div class="text-[10px] text-slate-600 font-medium">Automated Tests</div>
             </div>
             <div class="p-1.5 bg-purple-50 border border-purple-200 rounded">
@@ -685,7 +685,7 @@
             </li>
             <li class="flex items-start gap-1.5" contenteditable="true">
               <span class="text-blue-600 font-bold">•</span>
-              <span><strong>Engineering Rigor & Future Scope:</strong> 550 test cases passing in continuous integration across Python 3.11–3.13. Future work includes SIEM/SOAR streaming and distributed Kubernetes scanner pods.</span>
+              <span><strong>Engineering Rigor & Future Scope:</strong> 585 automated tests passing (including baseline & tamper-detection evaluations). Future work includes live SIEM/SOAR streaming and distributed Kubernetes scanner pods.</span>
             </li>
           </ul>
         </article>

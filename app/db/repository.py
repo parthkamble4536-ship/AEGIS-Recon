@@ -229,9 +229,13 @@ def save_finding(finding: dict) -> str:
                                   description, cvss_score, cvss_vector, severity,
                                   confidence, evidence_type, evidence_detail,
                                   source, source_url, is_kev, kev_due_date,
-                                  priority_score, priority_factors, match_detail,
+                                  priority_score, priority_label, priority_factors,
+                                  epss_probability, epss_percentile,
+                                  scoring_policy_version, asset_criticality,
+                                  asset_environment, asset_exposure,
+                                  verification_required, match_detail,
                                   intel_timestamp)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 finding_id,
@@ -251,7 +255,15 @@ def save_finding(finding: dict) -> str:
                 finding.get("is_kev", 0),
                 finding.get("kev_due_date"),
                 finding.get("priority_score"),
+                finding.get("priority_label"),
                 json.dumps(finding.get("priority_factors", [])),
+                finding.get("epss_probability"),
+                finding.get("epss_percentile"),
+                finding.get("scoring_policy_version"),
+                finding.get("asset_criticality"),
+                finding.get("asset_environment"),
+                finding.get("asset_exposure"),
+                1 if finding.get("verification_required", True) else 0,
                 finding.get("match_detail"),
                 finding.get("intel_timestamp"),
             ),

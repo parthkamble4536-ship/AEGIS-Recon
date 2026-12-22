@@ -49,6 +49,7 @@ def init_db(db_path: str) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=5000")
         conn.executescript(SCHEMA_SQL)
+        _migrate_schema(conn)
         conn.commit()
         conn.close()
 
@@ -120,6 +121,40 @@ def get_db() -> Generator[sqlite3.Connection, None, None]:
     except Exception:
         conn.rollback()
         raise
+
+
+def _migrate_schema(conn: sqlite3.Connection) -> None:
+    """Apply additive, idempotent column migrations for existing SQLite databases."""
+    migrations: dict[str, list[tuple[str, str]]] = {
+        "findings": [
+            ("priority_label", "TEXT"),
+            ("epss_probability", "REAL"),
+            ("epss_percentile", "REAL"),
+            ("scoring_policy_version", "TEXT"),
+            ("asset_criticality", "TEXT"),
+            ("asset_environment", "TEXT"),
+            ("asset_exposure", "TEXT"),
+            ("verification_required", "INTEGER DEFAULT 1"),
+        ],
+        "audit_log": [
+            ("prev_hash", "TEXT NOT NULL DEFAULT ''"),
+            ("entry_hash", "TEXT NOT NULL DEFAULT ''"),
+            ("signature", "TEXT NOT NULL DEFAULT ''"),
+        ],
+        "evidence": [
+            ("prev_hash", "TEXT NOT NULL DEFAULT ''"),
+            ("record_hash", "TEXT NOT NULL DEFAULT ''"),
+            ("signature", "TEXT NOT NULL DEFAULT ''"),
+            ("hash_version", "TEXT NOT NULL DEFAULT 'v2'"),
+        ],
+    }
+
+    for table, columns in migrations.items():
+        existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        for col_name, col_def in columns:
+            if col_name not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
+                logger.info("schema_migrated", table=table, column=col_name)
 
 
 def close_db() -> None:
